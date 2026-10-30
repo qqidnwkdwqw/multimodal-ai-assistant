@@ -1,9 +1,8 @@
-# 提取pdf原始文档的每一页页码和信息，之后作为整个项目的文档输入
-
 from pathlib import Path
 from typing import Any
 
 import pymupdf  # 读取pdf，并获取各种信息
+
 
 def parse_pdf(pdf_path: str | Path) -> dict[str, Any]:
     """
@@ -24,7 +23,6 @@ def parse_pdf(pdf_path: str | Path) -> dict[str, Any]:
     if path.suffix.lower() != ".pdf":
         raise ValueError(f"文件不是 PDF：{path}")
 
-
     pages: list[dict[str, Any]] = []
 
     with pymupdf.open(path) as doc:
@@ -33,7 +31,7 @@ def parse_pdf(pdf_path: str | Path) -> dict[str, Any]:
             raise ValueError("PDF 已加密，暂不支持直接解析。")
 
         metadata = doc.metadata or {}
-        page_count = len(doc) # 获取PDF总页数
+        page_count = len(doc)  # 获取PDF总页数
 
         # page_index：页号（1、2、3……）
         # page：每一页对象（doc[1]、doc[2]、doc[3]）
@@ -42,19 +40,19 @@ def parse_pdf(pdf_path: str | Path) -> dict[str, Any]:
 
             # 每一页信息，构成一个pages列表
             pages.append({
-                "page_number": page_index,
-                "text": text,
-                "char_count": len(text),
-                "is_empty": not bool(text),
+                "page_number": page_index,   # 该页页码，int，从 1 开始
+                "text": text,                # 该页提取出的纯文本，str（已去首尾空白，扫描件可能为空串）
+                "char_count": len(text),     # 该页文本字符数，int（等于 len(text)）
+                "is_empty": not bool(text),  # 该页是否无文本，bool（True 表示空页/无文本层）
             })
 
     return {
         "document": {
-            "filename": path.name,
-            "source_path": str(path),
-            "page_count": page_count,
-            "title": metadata.get("title") or "",
-            "author": metadata.get("author") or "",
+            "filename": path.name,                        # 文件名（含扩展名），str，如 "报告.pdf"
+            "source_path": str(path),                     # 绝对路径，str（resolve 后的完整路径）
+            "page_count": page_count,                     # 文档总页数，int
+            "title": metadata.get("title") or "",         # PDF 元数据标题，str（缺失时为 ""）
+            "author": metadata.get("author") or "",       # PDF 元数据作者，str（缺失时为 ""）
         },
-        "pages": pages,
+        "pages": pages,                                   # 逐页结果列表，list[dict]，每项含 page_number/text/char_count/is_empty
     }
