@@ -101,7 +101,7 @@ def chunk_document(
             "overlap": overlap,            # 相邻块重叠字符数
         },
         "chunk_count": len(chunks),        # 一共切出多少块
-        "chunks": chunks,                  # 所有文本块的列表
+        "chunks": chunks,                  # 所有文本块的列表的信息
     }
 
 
