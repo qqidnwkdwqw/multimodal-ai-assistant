@@ -85,7 +85,6 @@ def encode_texts(
 
     return embeddings
 
-
 def embed_chunks(
     chunk_result: dict[str, Any],          # 文本分块模块生成的完整结果字典
     model: SentenceTransformer,            # 已加载的 Embedding 模型
