@@ -4,7 +4,6 @@ from pathlib import Path
 
 from src.document_parser.pdf_parser import parse_pdf
 
-
 def save_parsed_pdf(pdf_path: str | Path) -> Path:
     """解析 PDF，并将结果保存为 JSON 文件。"""
     result = parse_pdf(pdf_path)
