@@ -1,10 +1,9 @@
 
-# 清理 PDF 解析结果中的重复页眉、页脚和多余空白。
+# 清理 PDF 解析结果中的重复页眉、页脚和多余空白
 
 import copy
 import re
 from typing import Any
-
 
 # 当前评估样本 PDF 中重复出现的页眉。
 DEFAULT_HEADERS = {
