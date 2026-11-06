@@ -39,6 +39,10 @@ Thumbs.db
 # 单独忽略的文件
 /multimodal-ai-assistant项目开发文档.docx
 
+# 忽略的文件夹
+/docs/
+/agent-prompt/
+
 # Office 临时文件
 ~$*
 ~WRL*.tmp
