@@ -15,24 +15,32 @@
 ## 系统流程
 
 ```mermaid
-flowchart LR
-    PDF[PDF 文档] --> P[parse_pdf<br/>文本提取]
-    P --> C[clean_document<br/>清理页眉页脚]
-    C --> CH[chunk_document<br/>分块]
-    CH --> E[embed_chunks<br/>向量化]
-    CH --> BM[BM25 索引]
-    E --> BGE[BGE 语义检索]
-    BM --> RRF[RRF 混合检索]
-    BGE --> RRF
-    BGE --> CTX[build_context<br/>证据组织去重]
-    BM --> CTX
-    RRF --> CTX
-    CTX --> PR[build_prompt<br/>引用约束]
-    PR --> LLM[LLM 生成]
-    LLM --> ANS[带 #91;E1#93; 引用的回答]
-```
+flowchart TD
+    subgraph A[文档处理]
+        direction LR
+        A1[PDF 文档] --> A2[parse_pdf<br/>文本提取] --> A3[clean_document<br/>清理] --> A4[chunk_document<br/>分块]
+    end
 
-> 检索方法三选一（BM25 / BGE / RRF 混合），检索结果统一进入证据组织与回答生成。
+    A4 --> B1
+    A4 --> B2
+
+    subgraph B[检索 · 三选一]
+        direction LR
+        B1[embed_chunks<br/>向量化] --> C1[BGE 语义检索]
+        B2[构建 BM25 索引] --> C2[BM25 关键词检索]
+        C1 --> C3[RRF 混合检索]
+        C2 --> C3
+    end
+
+    C1 --> D1
+    C2 --> D1
+    C3 --> D1
+
+    subgraph C[生成回答]
+        direction LR
+        D1[build_context<br/>证据组织去重] --> D2[build_prompt<br/>引用约束] --> D3[LLM 生成] --> D4[带 #91;E1#93; 引用的回答]
+    end
+```
 
 ## 环境配置
 
