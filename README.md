@@ -1,45 +1,256 @@
 # Multimodal AI Assistant
 
-多模态 AI 助手：解析多种格式的原始文档（PDF、图片等），为下游多模态模型处理提供结构化数据。
+面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答，已形成一条可复现、可评估的完整链路。图像、跨模态等能力属于后续规划阶段。
+
+## 核心能力
+
+| 能力 | 说明 |
+|---|---|
+| 文档解析 | PyMuPDF 提取 PDF 文本，清理页眉页脚，固定窗口分块（500 字符 / 80 重叠），每块保留文件名、页码等溯源信息 |
+| 多路检索 | BM25 关键词检索、BGE 语义检索、RRF 混合检索，由 `UnifiedRetriever` 提供统一调用接口 |
+| 检索评估 | 基于人工标注的三级相关性评估集，计算 Recall@K、MRR、nDCG@K，支持分类统计、失败分析与多方法对比报告 |
+| RAG 问答 | 证据去重与上下文组织、强制引用约束的 Prompt、OpenAI 兼容协议调用 LLM，回答附带 `[E1]` 形式证据引用 |
+| 自动化测试 | pytest 单元测试覆盖文档解析、检索、评估与 RAG 各模块 |
+
+## 系统流程
+
+```mermaid
+flowchart LR
+    PDF[PDF 文档] --> P[parse_pdf<br/>文本提取]
+    P --> C[clean_document<br/>清理页眉页脚]
+    C --> CH[chunk_document<br/>分块]
+    CH --> E[embed_chunks<br/>向量化]
+    CH --> BM[BM25 索引]
+    E --> BGE[BGE 语义检索]
+    BM --> RRF[RRF 混合检索]
+    BGE --> RRF
+    BGE --> CTX[build_context<br/>证据组织去重]
+    BM --> CTX
+    RRF --> CTX
+    CTX --> PR[build_prompt<br/>引用约束]
+    PR --> LLM[LLM 生成]
+    LLM --> ANS[带 [E1] 引用的回答]
+```
 
 ## 环境配置
+
+- Python 3.11（Conda 环境）
+- 检索与向量化当前以 CPU 运行（BAAI/bge-small-zh-v1.5）
 
 ```bash
 conda env create -f environment.yml
 conda activate multimodal-ai-assistant
+
+# retrieval / rag 模块的额外依赖（torch、numpy 随 sentence-transformers 安装）
+pip install sentence-transformers jieba openai python-dotenv
+```
+
+主要依赖：
+
+| 依赖 | 用途 |
+|---|---|
+| pymupdf / pdfplumber | PDF 文本解析 |
+| sentence-transformers | 加载 BGE 中文 Embedding 模型（首次运行自动下载） |
+| jieba | BM25 的中文分词 |
+| openai | LLM 调用（OpenAI 兼容协议，默认使用 DeepSeek） |
+| python-dotenv | 读取 `.env` 环境变量 |
+| pytest | 单元测试 |
+
+### API Key 配置
+
+RAG 问答需要 LLM 服务。复制 `.env.example` 为 `.env` 并填入密钥：
+
+```bash
+DEEPSEEK_API_KEY=your_api_key_here
 ```
 
 ## 项目结构
 
 ```
 multimodal-ai-assistant/
-├── configs/                 # 配置文件
+├── configs/                      # 配置目录
 ├── data/
-│   ├── raw/                 # 原始文档
-│   └── processed/           # 解析后的数据
-├── experiments/             # 实验记录与评估
-├── outputs/                 # 程序输出
+│   ├── raw/                      # 原始 PDF（内容不入库）
+│   ├── processed/                # 解析、清理、分块、向量化的中间数据（内容不入库）
+│   └── evaluation/               # 人工标注的检索评估集
+├── docs/                         # 项目规划与接口文档
+├── experiments/
+│   └── run_rag_api.py            # 真实 LLM 的 RAG 问答实验入口
+├── outputs/
+│   └── evaluation/               # 检索评估实验报告
 ├── src/
-│   └── document_parser/
-│       ├── __init__.py
-│       └── pdf_parser.py
-├── tests/                   # 自动化测试
-├── .gitignore
-├── environment.yml          # Conda 环境定义
-└── README.md
+│   ├── document_parser/          # 文档解析：PDF 解析、文本清理、分块、流水线编排
+│   ├── retrieval/                # 检索：Embedding、BM25、混合检索、评估与对比实验
+│   └── rag/                      # RAG：上下文构建、Prompt、LLM 客户端、主流程
+├── tests/                        # pytest 单元测试
+├── .env.example                  # 环境变量示例
+└── environment.yml               # Conda 环境定义
 ```
 
-## 使用示例
+各模块职责：
+
+| 模块 | 主要文件 | 职责 |
+|---|---|---|
+| `src/document_parser/` | `pdf_parser.py` | 提取 PDF 文本与元数据，输出 `{document, pages}` 结构 |
+| | `text_cleaner.py` | 删除重复页眉、页脚页码，压缩空行，保留文档结构 |
+| | `text_chunker.py` | 按页切分固定长度、带重叠的文本块，生成 `chunk_id` 溯源信息 |
+| | `process_document.py` | 编排「清理 → 分块 → 落盘」的文档处理流水线 |
+| `src/retrieval/` | `embedding.py` | BGE 模型加载与批量向量化，输出归一化向量 |
+| | `bm25.py` | jieba 分词 + BM25 索引构建与关键词检索 |
+| | `hybrid.py` | BGE 与 BM25 的 RRF（Reciprocal Rank Fusion）排名融合 |
+| | `retriever.py` | `UnifiedRetriever` 统一封装三种检索方法，复用模型与索引 |
+| | `evaluation.py` | Recall@K、MRR、nDCG@K 指标计算 |
+| | `run_evaluation.py` | BGE 检索评估入口：数据校验、真实检索、分类统计、失败分析 |
+| | `compare_retrieval.py` | 三方法对比实验：统一评估、逐题 nDCG 对比、生成报告 |
+| `src/rag/` | `context_builder.py` | 证据组织：编号、去重（重叠检测）、上下文长度控制 |
+| | `prompt_builder.py` | 系统提示词与引用规则，无证据时的固定回答 |
+| | `llm_client.py` | LLM 客户端：消息校验、请求与异常处理（OpenAI 兼容协议） |
+| | `rag_pipeline.py` | `prepare()` 准备检索与 Prompt，`ask()` 执行完整 RAG 问答 |
+
+## 快速开始
+
+以下命令均在项目根目录执行。文档处理、向量化、单路检索为交互式命令，评估与对比实验使用固定路径。
+
+### 1. 文档处理
+
+```bash
+# 解析 PDF 并保存为 JSON（交互式输入路径）
+python -m src.document_parser.save_parsed_pdf
+
+# 对已解析结果执行「清理 → 分块」并落盘
+python -m src.document_parser.process_document
+```
+
+### 2. 向量化与检索
+
+```bash
+# 对分块结果生成 Embedding 向量（交互式输入路径，首次运行下载模型）
+python -m src.retrieval.embedding
+
+# 语义检索：输入向量文件与问题，返回 Top-K 文本块及相似度
+python -m src.retrieval.similarity
+```
+
+### 3. 检索评估
+
+```bash
+# BGE 单方法评估：使用默认评估集，输出报告 JSON
+python -m src.retrieval.run_evaluation
+
+# BM25 / BGE / Hybrid 三方法对比：输出整体、分类指标与逐题 nDCG 比较
+python -m src.retrieval.compare_retrieval
+```
+
+### 4. RAG 问答
+
+```bash
+python experiments/run_rag_api.py \
+  --query "操作系统在计算机系统中处于什么位置？" \
+  --method hybrid_rrf \
+  --top-k 3 \
+  --llm-model deepseek-flash \
+  --output outputs/rag_answer.json
+```
+
+主要参数：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `--chunks` / `--embeddings` | 操作系统样本数据 | 分块数据与向量数据路径 |
+| `--method` | `bm25` | 检索方法：`bge` / `bm25` / `hybrid_rrf` |
+| `--query` | 交互输入 | 用户问题 |
+| `--top-k` | `3` | 检索结果数量 |
+| `--max-context-chars` / `--max-context-chunks` | `4000` / `3` | 上下文长度与证据数量上限 |
+| `--llm-model` / `--base-url` | `deepseek-flash` / DeepSeek 官方地址 | LLM 模型与服务地址 |
+| `--output` | 不保存 | 指定路径时保存实验报告 JSON |
+
+程序输出最终回答、证据来源（文档、页码、文本块）与运行信息（状态、模型、Token 用量、耗时）。
+
+### 5. 以代码方式调用
 
 ```python
-from document_parser import extract_text
+import json
+from pathlib import Path
 
-text = extract_text("data/raw/example.pdf")
-print(text)
+from src.retrieval.embedding import load_embedding_model
+from src.retrieval.retriever import UnifiedRetriever
+from src.rag.rag_pipeline import RAGPipeline
+
+
+def load_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+chunks = load_json("data/processed/operating_systems_sample_chunks.json")
+embeddings = load_json("data/processed/operating_systems_sample_chunks_embeddings.json")
+
+retriever = UnifiedRetriever(chunks, embeddings, load_embedding_model())
+pipeline = RAGPipeline(retriever)
+
+prepared = pipeline.prepare("操作系统有哪些主要功能？")
+for evidence in prepared["context_result"]["evidences"]:
+    print(evidence["evidence_id"], evidence["document_filename"], evidence["page_number"])
 ```
+
+- `prepare()` 只执行检索、证据组织与 Prompt 构建，不调用 LLM，便于单独调试检索环节。
+- `ask()` 在 `prepare()` 基础上调用 LLM 生成回答；无可用证据时直接返回固定提示，不调用模型。
+
+## 检索评估
+
+### 评估集
+
+- `operating_systems_retrieval_eval.json`：基于《操作系统基础教程》样本 PDF（40 个文本块）构建，共 30 道题，覆盖概念定义、原理解释、方法步骤、比较辨析、条件应用 5 类问题（每类 6 题）。
+- 相关性标注采用三级体系：`2` 高度相关（核心证据）、`1` 部分相关（辅助信息）、`0` 不相关，标注均基于真实解析分块后的 `chunk_id`。
+- `svm_retrieval_eval.json`：SVM 公式密集型挑战集，用于检验检索对公式密集文档的鲁棒性（建设中）。
+
+### 评估指标
+
+| 指标 | 含义 |
+|---|---|
+| Recall@K | 前 K 个结果命中相关块的比例，衡量找回内容的完整度 |
+| MRR | 第一个相关块排名的倒数均值，衡量首个相关结果的位置 |
+| nDCG@K | 归一化折损累计增益，区分高相关与部分相关的排序质量 |
+
+### 当前实验结果
+
+操作系统评估集上三种方法的对比（`outputs/evaluation/retrieval_comparison_report.json`）：
+
+| 方法 | Recall@5 | MRR | nDCG@5 |
+|---|---|---|---|
+| BGE 向量检索 | 0.9167 | 0.8667 | 0.8601 |
+| BM25 关键词检索 | 0.9500 | 0.9500 | 0.9279 |
+| Hybrid（RRF 融合） | **0.9667** | 0.9444 | **0.9288** |
+
+Hybrid 与两个基线的逐题 nDCG 比较（30 题）：
+
+| 对比 | 胜 | 平 | 负 |
+|---|---|---|---|
+| Hybrid vs BGE | 7 | 22 | 1 |
+| Hybrid vs BM25 | 5 | 20 | 5 |
 
 ## 测试
 
 ```bash
 pytest tests/
 ```
+
+测试覆盖文档解析、文本清理、分块、BM25、混合检索、评估指标、上下文构建、Prompt 构建、LLM 客户端与 RAG 主流程。
+
+## 路线图
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| 一、文档处理与工程基础 | PDF 解析、文本清理、分块、JSON 数据传递、单元测试 | 已完成 |
+| 二、Embedding 与语义检索 | BGE 向量化、余弦相似度、Top-K 检索 | 已完成 |
+| 三、检索评估与算法对比 | 人工标注评估集、BM25/BGE/混合对比、多指标报告 | 已完成 |
+| 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成 | 已完成，回答质量评估待完善 |
+| 五、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
+| 六、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
+| 七、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |
+
+## 开发约定
+
+- 代码注释使用简体中文，标识符使用英文。
+- 修改功能后运行相关 pytest 测试。
+- 提交信息使用前缀：`feat:` / `fix:` / `test:` / `docs:` / `refactor:`。
+- `data/raw`、`data/processed`、`outputs` 中的文件与 `.env` 不入库，仅保留评估集与实验代码。

@@ -1,0 +1,57 @@
+{
+  "dataset_name": "svm_retrieval_evaluation",
+  "description": "基于 SVM 示例文档的初始检索评估集",
+  "relevance_scale": {
+    "0": "不相关",
+    "1": "部分相关",
+    "2": "高度相关"
+  },
+  "queries": [
+    {
+      "query_id": "q1",
+      "query": "什么是支持向量机（SVM）？",
+      "relevant_chunks": {
+        "svm_sample.pdf:p1:c1": 2,
+        "svm_sample.pdf:p1:c2": 1,
+        "svm_sample.pdf:p1:c3": 1,
+        "svm_sample.pdf:p2:c1": 1,
+        "svm_sample.pdf:p4:c1": 1
+      }
+    },
+    {
+      "query_id": "q2",
+      "query": "SVM 的优化目标是什么？",
+      "relevant_chunks": {
+        "svm_sample.pdf:p1:c3": 2,
+        "svm_sample.pdf:p2:c1": 2,
+        "svm_sample.pdf:p2:c2": 2,
+        "svm_sample.pdf:p4:c1": 2,
+        "svm_sample.pdf:p4:c2": 1
+      }
+    },
+    {
+      "query_id": "q3",
+      "query": "什么是支持向量？它在 SVM 中起什么作用？",
+      "relevant_chunks": {
+        "svm_sample.pdf:p2:c1": 2,
+        "svm_sample.pdf:p3:c5": 2,
+        "svm_sample.pdf:p3:c6": 1
+      }
+    },
+    {
+      "query_id": "q4",
+      "query": "如何通过拉格朗日乘子法求解 SVM 的最优超平面？",
+      "relevant_chunks": {
+        "svm_sample.pdf:p2:c1": 1,
+        "svm_sample.pdf:p2:c2": 2,
+        "svm_sample.pdf:p2:c3": 2,
+        "svm_sample.pdf:p3:c1": 2,
+        "svm_sample.pdf:p3:c2": 2,
+        "svm_sample.pdf:p3:c3": 2,
+        "svm_sample.pdf:p3:c4": 1,
+        "svm_sample.pdf:p3:c5": 2,
+        "svm_sample.pdf:p3:c6": 1
+      }
+    }
+  ]
+}

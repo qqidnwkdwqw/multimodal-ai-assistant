@@ -1,0 +1,282 @@
+
+{
+    "dataset_name": "operating_systems_retrieval_eval",
+    "dataset_version": "1.1",
+    "description": "基于 operating_systems_sample.pdf 的中文检索评估集，采用三级相关性标注。",
+    "source_document": "operating_systems_sample.pdf",
+    "source_chunk_count": 40,
+    "question_count": 30,
+    "categories": {
+        "concept": "概念定义类",
+        "principle": "原理解释类",
+        "method": "方法步骤类",
+        "comparison": "比较辨析类",
+        "application": "条件应用类"
+    },
+    "relevance_judgment": {
+        "description": "根据文本块对问题的实际帮助程度进行三级相关性标注。未列出的文本块视为不相关。",
+        "grading": "graded",
+        "scale": {
+            "0": "不相关",
+            "1": "部分相关，提供辅助信息",
+            "2": "高度相关，包含核心证据"
+        },
+        "unlisted_chunk_grade": 0
+    },
+    "queries": [
+        {
+            "query_id": "Q001",
+            "category": "concept",
+            "query": "操作系统是什么？它在计算机系统中处于什么位置，主要承担什么职责？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p1:c2": 2,
+                "operating_systems_sample.pdf:p2:c1": 2
+            }
+        },
+        {
+            "query_id": "Q002",
+            "category": "concept",
+            "query": "进程的定义是什么？它为什么被称为动态的执行实体？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p3:c1": 2
+            }
+        },
+        {
+            "query_id": "Q003",
+            "category": "concept",
+            "query": "线程是什么？线程在进程内部承担什么作用？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p3:c3": 2,
+                "operating_systems_sample.pdf:p4:c1": 1
+            }
+        },
+        {
+            "query_id": "Q004",
+            "category": "concept",
+            "query": "进程控制块 PCB 是什么？它为什么是进程存在的唯一标志？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p3:c3": 2
+            }
+        },
+        {
+            "query_id": "Q005",
+            "category": "concept",
+            "query": "什么是死锁？产生死锁必须同时满足哪些条件？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p4:c3": 2
+            }
+        },
+        {
+            "query_id": "Q006",
+            "category": "concept",
+            "query": "虚拟存储器是什么？它建立在什么基本原理之上？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p6:c4": 2,
+                "operating_systems_sample.pdf:p7:c1": 2
+            }
+        },
+        {
+            "query_id": "Q007",
+            "category": "principle",
+            "query": "进程在就绪、运行和阻塞三种状态之间如何转换？为什么阻塞进程不能直接进入运行状态？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p3:c2": 2
+            }
+        },
+        {
+            "query_id": "Q008",
+            "category": "principle",
+            "query": "信号量通过哪两种原子操作实现进程同步与互斥？申请资源时会发生什么？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p4:c2": 2
+            }
+        },
+        {
+            "query_id": "Q009",
+            "category": "principle",
+            "query": "银行家算法如何判断一次资源分配是否安全？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p4:c3": 2,
+                "operating_systems_sample.pdf:p4:c4": 1
+            }
+        },
+        {
+            "query_id": "Q010",
+            "category": "principle",
+            "query": "分页存储管理如何把逻辑地址转换成物理地址？页表和快表分别起什么作用？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p6:c2": 2
+            }
+        },
+        {
+            "query_id": "Q011",
+            "category": "principle",
+            "query": "请求分页系统发生缺页时，操作系统如何把所需页面调入内存？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p6:c4": 2,
+                "operating_systems_sample.pdf:p7:c1": 2
+            }
+        },
+        {
+            "query_id": "Q012",
+            "category": "principle",
+            "query": "DMA 方式为什么能够减少 CPU 对输入输出过程的直接参与？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p9:c1": 2
+            }
+        },
+        {
+            "query_id": "Q013",
+            "category": "method",
+            "query": "打开一个文件时，系统通常按照什么步骤从路径名找到文件并建立打开表项？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p8:c1": 2
+            }
+        },
+        {
+            "query_id": "Q014",
+            "category": "method",
+            "query": "动态分区分配中，首次适应、最佳适应和最坏适应分别如何选择空闲分区？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p6:c1": 2,
+                "operating_systems_sample.pdf:p6:c2": 1
+            }
+        },
+        {
+            "query_id": "Q015",
+            "category": "method",
+            "query": "I/O 软件通常分为哪些层次？用户发起的 I/O 请求如何逐层到达硬件？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p9:c1": 2,
+                "operating_systems_sample.pdf:p9:c2": 1
+            }
+        },
+        {
+            "query_id": "Q016",
+            "category": "method",
+            "query": "处理机调度分为哪三个层次？每个层次分别负责选择什么？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p5:c1": 2
+            }
+        },
+        {
+            "query_id": "Q017",
+            "category": "method",
+            "query": "操作系统发现死锁后，可以采用哪些方式解除死锁？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p4:c3": 1,
+                "operating_systems_sample.pdf:p4:c4": 2
+            }
+        },
+        {
+            "query_id": "Q018",
+            "category": "method",
+            "query": "操作系统安全管理应建立怎样的持续工作流程？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p10:c3": 2
+            }
+        },
+        {
+            "query_id": "Q019",
+            "category": "comparison",
+            "query": "并发和并行有什么区别？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p2:c2": 2
+            }
+        },
+        {
+            "query_id": "Q020",
+            "category": "comparison",
+            "query": "进程和线程在资源占有、地址空间、切换开销以及通信方式上有什么区别？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p3:c3": 1,
+                "operating_systems_sample.pdf:p4:c1": 2
+            }
+        },
+        {
+            "query_id": "Q021",
+            "category": "comparison",
+            "query": "分页和分段在划分依据、地址结构、碎片类型和设计目的上有什么不同？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p6:c2": 1,
+                "operating_systems_sample.pdf:p6:c3": 2
+            }
+        },
+        {
+            "query_id": "Q022",
+            "category": "comparison",
+            "query": "缓冲和高速缓存的用途有什么区别？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p9:c2": 2
+            }
+        },
+        {
+            "query_id": "Q023",
+            "category": "comparison",
+            "query": "程序直接控制、中断驱动、DMA 和通道方式在 CPU 参与程度上有什么区别？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p8:c4": 1,
+                "operating_systems_sample.pdf:p9:c1": 2
+            }
+        },
+        {
+            "query_id": "Q024",
+            "category": "comparison",
+            "query": "自主访问控制、强制访问控制和基于角色的访问控制分别依据什么规则授予权限？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p10:c1": 2,
+                "operating_systems_sample.pdf:p10:c2": 2
+            }
+        },
+        {
+            "query_id": "Q025",
+            "category": "application",
+            "query": "一个多用户交互系统希望让每个用户都能及时获得处理机响应，适合采用哪类调度算法？为什么？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p5:c2": 2
+            }
+        },
+        {
+            "query_id": "Q026",
+            "category": "application",
+            "query": "某组织需要长时间稳定运行服务器，并希望远程批量管理、控制授权成本，文档推荐优先考虑哪类操作系统？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p11:c1": 2
+            }
+        },
+        {
+            "query_id": "Q027",
+            "category": "application",
+            "query": "如果系统用于实时控制，选型时最应关注哪类性能要求？文档还建议综合考虑哪些条件？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p11:c2": 2,
+                "operating_systems_sample.pdf:p11:c3": 2
+            }
+        },
+        {
+            "query_id": "Q028",
+            "category": "application",
+            "query": "磁盘这类块设备需要进行较大数据块传输时，哪种 I/O 控制方式更合适？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p9:c1": 2
+            }
+        },
+        {
+            "query_id": "Q029",
+            "category": "application",
+            "query": "如果文件长度变化较大，而且需要支持随机访问，文档认为哪种物理文件分配方式更合适？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p7:c3": 2,
+                "operating_systems_sample.pdf:p7:c4": 1
+            }
+        },
+        {
+            "query_id": "Q030",
+            "category": "application",
+            "query": "企业用户数量较多、岗位职责明确，并且需要随着人员变动统一调整权限，适合采用哪种访问控制机制？",
+            "relevance_judgments": {
+                "operating_systems_sample.pdf:p10:c2": 2
+            }
+        }
+    ]
+}
