@@ -29,8 +29,10 @@ flowchart LR
     RRF --> CTX
     CTX --> PR[build_prompt<br/>引用约束]
     PR --> LLM[LLM 生成]
-    LLM --> ANS[带 [E1] 引用的回答]
+    LLM --> ANS[带 #91;E1#93; 引用的回答]
 ```
+
+> 检索方法三选一（BM25 / BGE / RRF 混合），检索结果统一进入证据组织与回答生成。
 
 ## 环境配置
 
