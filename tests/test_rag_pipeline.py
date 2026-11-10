@@ -1,5 +1,5 @@
 
-# RAG 主流程测试：验证检索、证据组织、Prompt 构建和回答生成
+# RAG 主流程测试：验证检索、证据组织、Prompt 构建、回答生成
 
 import copy
 
