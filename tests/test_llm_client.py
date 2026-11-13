@@ -516,6 +516,155 @@ def test_generate_invalid_max_tokens(
     assert mock_sdk["requests"] == []
 
 
+def test_generate_max_tokens_backward_compatible(
+    mock_sdk,
+    sample_messages
+):
+    """测试原有 max_tokens 调用方式保持兼容。"""
+
+    client = LLMClient(
+        model_name="test-model"
+    )
+
+    client.generate(
+        sample_messages,
+        max_tokens=256
+    )
+
+    request = mock_sdk["requests"][0]
+
+    assert request["max_tokens"] == 256
+
+    # OpenAI 专属参数不应传给 DeepSeek
+    assert "max_completion_tokens" not in request
+    assert "reasoning_effort" not in request
+
+
+def test_generate_max_completion_tokens(
+    mock_sdk,
+    sample_messages
+):
+    """测试 OpenAI 模型使用的 Token 参数正确传递。"""
+
+    client = LLMClient(
+        model_name="test-model"
+    )
+
+    client.generate(
+        sample_messages,
+        max_completion_tokens=512
+    )
+
+    request = mock_sdk["requests"][0]
+
+    assert request["max_completion_tokens"] == 512
+
+    # 未设置的参数不应传给模型服务
+    assert "max_tokens" not in request
+    assert "reasoning_effort" not in request
+
+
+def test_generate_reasoning_effort(
+    mock_sdk,
+    sample_messages
+):
+    """测试推理强度参数正确传递。"""
+
+    client = LLMClient(
+        model_name="test-model"
+    )
+
+    client.generate(
+        sample_messages,
+        max_completion_tokens=512,
+        reasoning_effort="medium"
+    )
+
+    request = mock_sdk["requests"][0]
+
+    assert request["max_completion_tokens"] == 512
+    assert request["reasoning_effort"] == "medium"
+
+
+def test_generate_token_params_conflict(
+    mock_sdk,
+    sample_messages
+):
+    """测试两种 Token 上限不能同时设置。"""
+
+    client = LLMClient(
+        model_name="test-model"
+    )
+
+    with pytest.raises(ValueError, match="不能同时设置"):
+        client.generate(
+            sample_messages,
+            max_tokens=256,
+            max_completion_tokens=512
+        )
+
+    # 参数校验失败时，不应发送 API 请求
+    assert mock_sdk["requests"] == []
+
+
+@pytest.mark.parametrize(
+    "invalid_max_completion_tokens",
+    [
+        0,
+        -1,
+        1.5,
+        True
+    ]
+)
+def test_generate_invalid_max_completion_tokens(
+    mock_sdk,
+    sample_messages,
+    invalid_max_completion_tokens
+):
+    """测试最大生成 Token 数必须是正整数。"""
+
+    client = LLMClient(
+        model_name="test-model"
+    )
+
+    with pytest.raises(ValueError):
+        client.generate(
+            sample_messages,
+            max_completion_tokens=invalid_max_completion_tokens
+        )
+
+    assert mock_sdk["requests"] == []
+
+
+@pytest.mark.parametrize(
+    "invalid_reasoning_effort",
+    [
+        "",
+        "   ",
+        123,
+        True
+    ]
+)
+def test_generate_invalid_reasoning_effort(
+    mock_sdk,
+    sample_messages,
+    invalid_reasoning_effort
+):
+    """测试推理强度必须是非空字符串。"""
+
+    client = LLMClient(
+        model_name="test-model"
+    )
+
+    with pytest.raises(ValueError):
+        client.generate(
+            sample_messages,
+            reasoning_effort=invalid_reasoning_effort
+        )
+
+    assert mock_sdk["requests"] == []
+
+
 def test_generate_invalid_messages(mock_sdk):
     """测试非法消息在网络请求之前被拒绝。"""
 

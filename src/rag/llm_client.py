@@ -210,7 +210,9 @@ class LLMClient:
         self,
         messages: list[dict[str, str]],
         temperature: float | None = None,
-        max_tokens: int | None = None
+        max_tokens: int | None = None,
+        max_completion_tokens: int | None = None,
+        reasoning_effort: str | None = None
     ) -> dict[str, Any]:
         """调用 LLM 生成文本回答。
 
@@ -218,6 +220,8 @@ class LLMClient:
             messages：Prompt Builder 输出的消息列表。
             temperature：可选的生成随机性参数。
             max_tokens：可选的最大生成 Token 数。
+            max_completion_tokens：OpenAI 模型使用的最大生成 Token 数。
+            reasoning_effort：OpenAI 推理模型使用的推理强度。
 
         返回：
             answer：模型生成的回答。
@@ -242,16 +246,37 @@ class LLMClient:
                     "temperature 必须在 0 到 2 之间。"
                 )
 
+        # 两种 Token 上限不能同时设置
+        if max_tokens is not None and max_completion_tokens is not None:
+            raise ValueError(
+                "max_tokens 和 max_completion_tokens 不能同时设置。"
+            )
+
         # 限制生成长度的参数必须为正整数
-        if max_tokens is not None:
+        for name, value in (
+            ("max_tokens", max_tokens),
+            ("max_completion_tokens", max_completion_tokens)
+        ):
+            if value is not None:
+
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or value <= 0
+                ):
+                    raise ValueError(
+                        f"{name} 必须是正整数。"
+                    )
+
+        # 检查推理强度参数
+        if reasoning_effort is not None:
 
             if (
-                isinstance(max_tokens, bool)
-                or not isinstance(max_tokens, int)
-                or max_tokens <= 0
+                not isinstance(reasoning_effort, str)
+                or not reasoning_effort.strip()
             ):
                 raise ValueError(
-                    "max_tokens 必须是正整数。"
+                    "reasoning_effort 必须是非空字符串。"
                 )
 
         # 构造通用请求参数
@@ -265,8 +290,19 @@ class LLMClient:
         if temperature is not None:
             request_params["temperature"] = float(temperature)
 
+        # 保留原有模型的 Token 参数
         if max_tokens is not None:
             request_params["max_tokens"] = max_tokens
+
+        # 新增 OpenAI 模型使用的 Token 参数
+        if max_completion_tokens is not None:
+            request_params["max_completion_tokens"] = (
+                max_completion_tokens
+            )
+
+        # 仅在显式设置时传递推理强度
+        if reasoning_effort is not None:
+            request_params["reasoning_effort"] = reasoning_effort
 
         try:
             # 调用兼容 Chat Completions 的模型服务
