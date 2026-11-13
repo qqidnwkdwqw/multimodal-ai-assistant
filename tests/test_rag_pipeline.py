@@ -275,8 +275,11 @@ def test_ask_success(pipeline_components):
 
     assert result["available_evidence_ids"] == ["E1", "E2"]
 
-    # 当前版本尚未执行引用验证
-    assert result["citation_check"] == "not_performed"
+    # 回答校验测试
+    assert result["citation_check"]["status"] == "valid"
+    assert result["citation_check"]["all_citations_valid"] is True
+    assert result["citation_check"]["valid_ids"] == ["E1"]
+    assert result["citation_check"]["invalid_ids"] == []
 
 
 def test_ask_generation_parameters(pipeline_components):
@@ -507,3 +510,37 @@ def test_prepare_does_not_modify_results(sample_results):
     )
 
     assert sample_results == original
+
+
+def test_ask_invalid_citation(pipeline_components):
+    """测试模型引用不存在的证据编号。"""
+
+    pipeline, _, llm_client = pipeline_components
+
+    llm_client.response["answer"] = "进程负责资源分配。[E99]"
+
+    result = pipeline.ask(
+        query="什么是进程？",
+        method="bm25"
+    )
+
+    assert result["status"] == "generated"
+    assert result["citation_check"]["status"] == "invalid"
+    assert result["citation_check"]["invalid_ids"] == ["E99"]
+
+
+def test_ask_missing_citation(pipeline_components):
+    """测试模型回答没有包含证据引用。"""
+
+    pipeline, _, llm_client = pipeline_components
+
+    llm_client.response["answer"] = "进程是资源分配的基本单位。"
+
+    result = pipeline.ask(
+        query="什么是进程？",
+        method="bm25"
+    )
+
+    assert result["status"] == "generated"
+    assert result["citation_check"]["status"] == "missing"
+    assert result["citation_check"]["has_citations"] is False

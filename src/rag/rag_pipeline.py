@@ -19,6 +19,7 @@ from src.rag.prompt_builder import (
     NO_EVIDENCE_RESPONSE
 )
 from src.rag.llm_client import LLMClient
+from src.rag.citation_validator import validate_citations
 
 
 # 默认使用混合检索
@@ -51,11 +52,11 @@ class RAGPipeline:
             执行实际回答生成时，需要提供 LLM 客户端。
         """
 
-        # 检索器必须提供 search 方法
+        # 检查检索器是否提供 search 方法
         if not callable(getattr(retriever, "search", None)):
             raise ValueError("retriever 必须提供 search 方法。")
 
-        # LLM 客户端必须提供 generate 方法
+        # 检查模型客户端是否提供 generate 方法
         if llm_client is not None and not callable(
             getattr(llm_client, "generate", None)
         ):
@@ -63,10 +64,7 @@ class RAGPipeline:
                 "llm_client 必须提供 generate 方法。"
             )
 
-        # 保存检索器，复用已加载的模型和索引
         self.retriever = retriever
-
-        # 保存 LLM 客户端，可暂时不配置
         self.llm_client = llm_client
 
     def prepare(
@@ -84,30 +82,29 @@ class RAGPipeline:
 
         参数：
             query：用户输入的问题。
-            method：检索方法，支持 bge、bm25、hybrid_rrf。
+            method：检索方法。
             top_k：检索结果数量。
-            candidate_k：混合检索的候选数量。
+            candidate_k：混合检索候选数量。
             rrf_k：RRF 融合参数。
             max_context_chars：上下文最大字符数。
             max_context_chunks：最多使用的证据数量。
             min_overlap：文本重叠判断的最小字符数。
 
         返回：
-            query：原始问题，已去除首尾空白。
+            query：处理后的用户问题。
             retrieval_method：实际使用的检索方法。
             retrieval_results：原始检索结果。
-            context_result：Context Builder 的输出。
-            prompt_result：Prompt Builder 的输出。
+            context_result：上下文构建结果。
+            prompt_result：Prompt 构建结果。
         """
 
         # 检查用户问题
         if not isinstance(query, str) or not query.strip():
             raise ValueError("用户问题不能为空。")
 
-        # 去除问题两端的空白
         clean_query = query.strip()
 
-        # 第一步：使用指定检索器查询文本块
+        # 第一步：执行统一检索
         retrieval_results = self.retriever.search(
             query=clean_query,
             method=method,
@@ -116,7 +113,7 @@ class RAGPipeline:
             rrf_k=rrf_k
         )
 
-        # 第二步：整理检索结果，生成带编号的证据
+        # 第二步：整理检索结果并生成证据
         context_result = build_context(
             retrieval_results=retrieval_results,
             max_chars=max_context_chars,
@@ -124,13 +121,12 @@ class RAGPipeline:
             min_overlap=min_overlap
         )
 
-        # 第三步：将问题和证据构造成 LLM 消息
+        # 第三步：构建模型输入
         prompt_result = build_prompt(
             query=clean_query,
             context_result=context_result
         )
 
-        # 只准备模型输入，不执行 LLM 调用
         return {
             "query": clean_query,
             "retrieval_method": method,
@@ -152,26 +148,26 @@ class RAGPipeline:
         temperature: float | None = None,
         max_tokens: int | None = None
     ) -> dict[str, Any]:
-        """执行完整 RAG 问答。
+        """执行完整 RAG 问答并验证回答中的证据引用。
 
         参数：
-            query：用户输入的问题。
+            query：用户问题。
             method：检索方法。
             top_k：检索结果数量。
-            candidate_k：混合检索的候选数量。
+            candidate_k：混合检索候选数量。
             rrf_k：RRF 融合参数。
             max_context_chars：上下文最大字符数。
             max_context_chunks：最多使用的证据数量。
             min_overlap：文本重叠阈值。
-            temperature：可选的 LLM 生成参数。
-            max_tokens：可选的最大生成 Token 数。
+            temperature：模型生成温度。
+            max_tokens：最大生成 Token 数。
 
         返回：
-            包含回答、执行状态、检索结果、
-            证据来源、模型信息及 Token 用量的字典。
+            包含回答、检索结果、证据来源、
+            引用验证结果和模型运行信息的字典。
         """
 
-        # 复用 prepare，避免重复实现检索和 Prompt 逻辑
+        # 先完成检索、上下文组织和 Prompt 构建
         prepared = self.prepare(
             query=query,
             method=method,
@@ -183,13 +179,11 @@ class RAGPipeline:
             min_overlap=min_overlap
         )
 
-        # 获取各模块输出
         retrieval_results = prepared["retrieval_results"]
         context_result = prepared["context_result"]
         prompt_result = prepared["prompt_result"]
 
         # 整理统一返回字段
-        # 这些字段不依赖具体的 LLM 服务
         result = {
             "query": prepared["query"],
             "retrieval_method": prepared["retrieval_method"],
@@ -199,24 +193,27 @@ class RAGPipeline:
             "available_evidence_ids": prompt_result["evidence_ids"],
             "context_used_chars": context_result["used_chars"],
             "context_truncated": context_result["truncated"],
-            "citation_check": "not_performed"
+            "citation_check": None
         }
 
-        # 第四步：判断是否存在可用证据
+        # 第四步：检查是否存在可用证据
         if not prompt_result["has_evidence"]:
 
-            # 区分检索失败和上下文预算不足
+            # 区分没有检索结果和上下文空间不足
             status = (
                 "no_evidence"
                 if not retrieval_results
                 else "no_usable_context"
             )
 
-            # 没有可用证据时，直接返回预设提示
-            # 避免无意义地调用大语言模型
+            # 没有证据时不调用模型，也不执行引用验证
             result.update({
                 "answer": NO_EVIDENCE_RESPONSE,
                 "status": status,
+                "citation_check": {
+                    "status": "not_applicable",
+                    "reason": "no_usable_evidence"
+                },
                 "model": None,
                 "finish_reason": None,
                 "usage": None
@@ -224,34 +221,42 @@ class RAGPipeline:
 
             return result
 
-        # 有证据时，需要已配置的 LLM 客户端
+        # 有证据时必须配置模型客户端
         if self.llm_client is None:
             raise RuntimeError(
                 "尚未配置 LLM 客户端，无法生成回答。"
                 "可以先使用 prepare() 检查检索和 Prompt。"
             )
 
-        # 第五步：发送消息并生成回答
+        # 第五步：调用 LLM 生成回答
         generation_result = self.llm_client.generate(
             messages=prompt_result["messages"],
             temperature=temperature,
             max_tokens=max_tokens
         )
 
-        # 检查模型客户端的返回格式
+        # 检查模型返回的数据格式
         if not isinstance(generation_result, dict):
             raise RuntimeError("LLM 返回的数据格式不正确。")
 
         answer = generation_result.get("answer")
 
-        # 不接受空回答
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("LLM 未返回有效回答。")
 
-        # 第六步：合并回答和模型运行信息
+        answer = answer.strip()
+
+        # 第六步：验证回答中的证据引用
+        citation_result = validate_citations(
+            answer=answer,
+            evidences=result["evidences"]
+        )
+
+        # 第七步：合并回答、引用检查和模型运行信息
         result.update({
-            "answer": answer.strip(),
+            "answer": answer,
             "status": "generated",
+            "citation_check": citation_result,
             "model": generation_result.get("model"),
             "finish_reason": generation_result.get(
                 "finish_reason"
