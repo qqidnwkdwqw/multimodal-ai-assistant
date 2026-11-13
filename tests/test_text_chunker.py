@@ -146,3 +146,34 @@ def test_chunk_document_rejects_invalid_parameters(
             chunk_size=chunk_size,
             overlap=overlap,
         )
+
+
+def test_chunk_document_uses_document_id():
+    """测试新文档 ID 能否正确生成文本块标识。"""
+
+    parsed_result = {
+        "document": {
+            "filename": "test.pdf"
+        },
+        "pages": [
+            {
+                "page_number": 1,
+                "text": "测试文档内容"
+            }
+        ]
+    }
+
+    result = chunk_document(
+        parsed_result,
+        chunk_size=20,
+        overlap=5,
+        document_id="doc-001"
+    )
+
+    assert result["document"]["document_id"] == "doc-001"
+
+    assert result["chunks"][0]["chunk_id"] == (
+        "doc-001:p1:c1"
+    )
+
+    assert result["chunks"][0]["document_id"] == "doc-001"
