@@ -1,6 +1,6 @@
 # Multimodal AI Assistant
 
-面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答，已形成一条可复现、可评估的完整链路。图像、跨模态等能力属于后续规划阶段。
+面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答与回答忠实度评估，已形成一条可复现、可评估的完整链路。图像、跨模态等能力属于后续规划阶段。
 
 ## 核心能力
 
@@ -9,8 +9,9 @@
 | 文档解析 | PyMuPDF 提取 PDF 文本，清理页眉页脚，固定窗口分块（500 字符 / 80 重叠），每块保留文件名、页码等溯源信息 |
 | 多路检索 | BM25 关键词检索、BGE 语义检索、RRF 混合检索，由 `UnifiedRetriever` 提供统一调用接口 |
 | 检索评估 | 基于人工标注的三级相关性评估集，计算 Recall@K、MRR、nDCG@K，支持分类统计、失败分析与多方法对比报告 |
-| RAG 问答 | 证据去重与上下文组织、强制引用约束的 Prompt、OpenAI 兼容协议调用 LLM，回答附带 `[E1]` 形式证据引用 |
-| 自动化测试 | pytest 单元测试覆盖文档解析、检索、评估与 RAG 各模块 |
+| RAG 问答 | 证据去重与上下文组织、强制引用约束的 Prompt、OpenAI 兼容协议调用 LLM，回答附带 `[E1]` 形式证据引用，自动校验引用合法性 |
+| 回答质量评估 | 独立 LLM 评判回答中的事实陈述是否被证据支持，计算 Faithfulness 分数，并通过负向测试验证评估可靠性 |
+| 自动化测试 | pytest 单元测试覆盖文档解析、检索、评估、RAG 与回答质量评估各模块 |
 
 ## 系统流程
 
@@ -36,9 +37,9 @@ flowchart TD
     C2 --> D1
     C3 --> D1
 
-    subgraph C[生成回答]
+    subgraph C[生成回答与质量评估]
         direction LR
-        D1[build_context<br/>证据组织去重] --> D2[build_prompt<br/>引用约束] --> D3[LLM 生成] --> D4[带 #91;E1#93; 引用的回答]
+        D1[build_context<br/>证据组织去重] --> D2[build_prompt<br/>引用约束] --> D3[LLM 生成] --> D4[validate_citations<br/>引用校验] --> D5[带 #91;E1#93; 引用的回答] --> D6[evaluate_faithfulness<br/>忠实度评估]
     end
 ```
 
@@ -62,17 +63,28 @@ pip install sentence-transformers jieba openai python-dotenv
 | pymupdf / pdfplumber | PDF 文本解析 |
 | sentence-transformers | 加载 BGE 中文 Embedding 模型（首次运行自动下载） |
 | jieba | BM25 的中文分词 |
-| openai | LLM 调用（OpenAI 兼容协议，默认使用 DeepSeek） |
+| openai | LLM 调用（OpenAI 兼容协议；RAG 生成默认 DeepSeek，忠实度评估使用 OpenAI 评估模型） |
 | python-dotenv | 读取 `.env` 环境变量 |
 | pytest | 单元测试 |
 
 ### API Key 配置
 
-RAG 问答需要 LLM 服务。复制 `.env.example` 为 `.env` 并填入密钥：
+RAG 生成与忠实度评估使用两套独立的 LLM 服务。复制 `.env.example` 为 `.env` 并填入密钥：
 
 ```bash
+# DeepSeek：RAG 生成模型（OpenAI 兼容协议，可通过 --base-url 更换服务）
 DEEPSEEK_API_KEY=your_api_key_here
+
+# OpenAI：忠实度评估模型
+OPENAI_API_KEY=your_openai_api_key_here
+OPENAI_EVALUATOR_MODEL=your_gpt_model_id_here
+
+# 可选：评估模型推理强度（low / medium / high / xhigh / max），留空使用模型默认值
+OPENAI_EVALUATOR_REASONING_EFFORT=
 ```
+
+- 评估模型与生成模型分离：回答由 DeepSeek 生成，忠实度由独立的 OpenAI 模型评判，避免「自评自答」。
+- 仅做问答、不评估质量时，可用 `--skip-faithfulness` 跳过，无需配置 OpenAI 相关变量。
 
 ## 项目结构
 
@@ -85,13 +97,14 @@ multimodal-ai-assistant/
 │   └── evaluation/               # 人工标注的检索评估集
 ├── docs/                         # 项目规划与接口文档
 ├── experiments/
-│   └── run_rag_api.py            # 真实 LLM 的 RAG 问答实验入口
+│   ├── run_rag_api.py               # 真实 LLM 的 RAG 问答实验入口（含忠实度评估）
+│   └── run_faithfulness_negative.py # 忠实度负向测试：验证评估模型识别无依据陈述
 ├── outputs/
 │   └── evaluation/               # 检索评估实验报告
 ├── src/
 │   ├── document_parser/          # 文档解析：PDF 解析、文本清理、分块、流水线编排
 │   ├── retrieval/                # 检索：Embedding、BM25、混合检索、评估与对比实验
-│   └── rag/                      # RAG：上下文构建、Prompt、LLM 客户端、主流程
+│   └── rag/                      # RAG：上下文构建、Prompt、引用验证、LLM 客户端、主流程、忠实度评估
 ├── tests/                        # pytest 单元测试
 ├── .env.example                  # 环境变量示例
 └── environment.yml               # Conda 环境定义
@@ -116,6 +129,8 @@ multimodal-ai-assistant/
 | | `prompt_builder.py` | 系统提示词与引用规则，无证据时的固定回答 |
 | | `llm_client.py` | LLM 客户端：消息校验、请求与异常处理（OpenAI 兼容协议） |
 | | `rag_pipeline.py` | `prepare()` 准备检索与 Prompt，`ask()` 执行完整 RAG 问答 |
+| | `citation_validator.py` | 校验回答中的证据引用编号（如 `[E1]`）是否合法 |
+| | `faithfulness_evaluator.py` | LLM 评判回答的事实陈述是否被证据支持，计算 Faithfulness 分数 |
 
 ## 快速开始
 
@@ -170,11 +185,20 @@ python experiments/run_rag_api.py \
 | `--method` | `bm25` | 检索方法：`bge` / `bm25` / `hybrid_rrf` |
 | `--query` | 交互输入 | 用户问题 |
 | `--top-k` | `3` | 检索结果数量 |
+| `--candidate-k` | `20` | 混合检索中每个检索器的候选数量（仅 `hybrid_rrf` 生效） |
 | `--max-context-chars` / `--max-context-chunks` | `4000` / `3` | 上下文长度与证据数量上限 |
 | `--llm-model` / `--base-url` | `deepseek-flash` / DeepSeek 官方地址 | LLM 模型与服务地址 |
+| `--max-tokens` | `4096` | 生成回答的最大 Token 数 |
+| `--skip-faithfulness` | 不跳过 | 关闭忠实度评估（无需 OpenAI 配置） |
+| `--evaluator-model` | 取 `OPENAI_EVALUATOR_MODEL` | 评估模型 ID |
+| `--evaluator-api-key-env` | `OPENAI_API_KEY` | 评估模型密钥的环境变量名 |
+| `--evaluator-reasoning-effort` | 取环境变量或模型默认 | 评估模型推理强度：`low` / `medium` / `high` / `xhigh` / `max` |
+| `--evaluator-max-completion-tokens` | `4096` | 评估结果的最大 Token 数 |
 | `--output` | 不保存 | 指定路径时保存实验报告 JSON |
 
-程序输出最终回答、证据来源（文档、页码、文本块）与运行信息（状态、模型、Token 用量、耗时）。
+默认在生成回答后执行忠实度评估，需要 `.env` 中配置 `OPENAI_API_KEY` 与 `OPENAI_EVALUATOR_MODEL`；只做问答可添加 `--skip-faithfulness`。
+
+程序输出最终回答、证据来源（文档、页码、文本块）、引用检查结果、忠实度评估（可关闭）与运行信息（状态、模型、Token 用量、耗时）。
 
 ### 5. 以代码方式调用
 
@@ -238,13 +262,57 @@ Hybrid 与两个基线的逐题 nDCG 比较（30 题）：
 | Hybrid vs BGE | 7 | 22 | 1 |
 | Hybrid vs BM25 | 5 | 20 | 5 |
 
+## 回答质量评估
+
+### 引用验证
+
+RAG 主流程在生成回答后自动执行引用验证（`citation_validator.py`）：检查回答中出现的 `[E1]` 形式引用编号是否都对应真实检索证据，结果记录在 `ask()` 返回的 `citation_check` 字段中：
+
+| 状态 | 含义 |
+|---|---|
+| `valid` | 回答包含引用且编号全部合法 |
+| `invalid` | 存在不存在的证据编号 |
+| `missing` | 回答未包含任何引用 |
+| `not_applicable` | 无可用证据、未生成回答 |
+
+引用验证只检查编号合法性，不判断引用内容是否真正支持结论（该任务由忠实度评估完成）。
+
+### 忠实度评估
+
+`faithfulness_evaluator.py` 使用独立的 LLM 评判模型：将回答拆分为可独立核验的事实陈述（claims），逐条对照检索证据判断是否支持，计算：
+
+```text
+Faithfulness Score = 得到证据支持的事实陈述数 / 事实陈述总数
+```
+
+- 评估模型与生成模型分离（生成用 DeepSeek，评估用 OpenAI 兼容模型），避免自评自答。
+- 评估模型必须只返回 JSON（`claim` / `supported` / `evidence_ids` / `reason`），解析器会校验字段类型与证据编号真实性。
+- 无证据时不调用评估模型；回答中没有事实陈述时不计算分数。
+
+### 负向测试
+
+为验证评估模型的可靠性，提供负向测试脚本：读取一次 RAG 实验报告，在回答末尾人为注入一条没有文档依据的陈述，检查评估模型能否识别：
+
+```bash
+# 第一步：运行一次 RAG 问答并保存报告
+python experiments/run_rag_api.py \
+  --query "操作系统有哪些主要功能？" \
+  --skip-faithfulness \
+  --output outputs/rag_api_report.json
+
+# 第二步：注入无依据陈述（如「每个进程必须恰好包含 8 个线程」）并重新评估
+python experiments/run_faithfulness_negative.py
+```
+
+测试通过的条件：注入的陈述被标记为「不支持」，且 Faithfulness 分数低于 1.0。评估结果保存到 `outputs/faithfulness_negative_test.json`。
+
 ## 测试
 
 ```bash
 pytest tests/
 ```
 
-测试覆盖文档解析、文本清理、分块、BM25、混合检索、评估指标、上下文构建、Prompt 构建、LLM 客户端与 RAG 主流程。
+测试覆盖文档解析、文本清理、分块、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估与 RAG 主流程。
 
 ## 路线图
 
@@ -253,7 +321,7 @@ pytest tests/
 | 一、文档处理与工程基础 | PDF 解析、文本清理、分块、JSON 数据传递、单元测试 | 已完成 |
 | 二、Embedding 与语义检索 | BGE 向量化、余弦相似度、Top-K 检索 | 已完成 |
 | 三、检索评估与算法对比 | 人工标注评估集、BM25/BGE/混合对比、多指标报告 | 已完成 |
-| 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成 | 已完成，回答质量评估待完善 |
+| 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成、引用验证与忠实度评估 | 已完成 |
 | 五、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
 | 六、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
 | 七、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |
