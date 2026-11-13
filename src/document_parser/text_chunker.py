@@ -8,9 +8,10 @@ from typing import Any
 
 # 核心分块函数：接收 PDF 解析结果，返回带有来源信息的文本块
 def chunk_document(
-    parsed_result: dict[str, Any],  # PDF 解析器生成的完整字典，包含文档信息和逐页文本
-    chunk_size: int = 500,           # 每个文本块的最大字符数，决定单块文本长度
-    overlap: int = 80,               # 相邻文本块重叠的字符数，减少切分边界的信息丢失
+    parsed_result: dict[str, Any],
+    chunk_size: int = 500,
+    overlap: int = 80,
+    document_id: str | None = None,
 ) -> dict[str, Any]:
 
     # 检查分块参数，避免出现无效长度或无法正常向前移动的情况
@@ -35,6 +36,19 @@ def chunk_document(
 
     if not isinstance(filename, str):
         raise ValueError("文档文件名必须是字符串。")
+
+    # 优先使用调用参数，其次读取文档元数据
+    if document_id is None:
+        document_id = document.get("document_id")
+
+    if document_id is not None:
+        if not isinstance(document_id, str):
+            raise ValueError("document_id 必须是字符串。")
+
+        document_id = document_id.strip()
+
+        if not document_id:
+            raise ValueError("document_id 不能为空。")
 
     # 列表：收集所有块
     chunks: list[dict[str, Any]] = []
@@ -75,14 +89,23 @@ def chunk_document(
 
             # 非空块才收录进 chunks
             if chunk_text:
-                chunks.append({
-                    "chunk_id": f"{filename}:p{page_number}:c{chunk_index}",  # 全局唯一块ID：文件名:页:块号
-                    "document_filename": filename,                            # 来源文档名
-                    "page_number": page_number,                               # 来源页码
-                    "chunk_index": chunk_index,                               # 该页内第几块
-                    "text": chunk_text,                                       # 块的实际文本
-                    "char_count": len(chunk_text),                            # 块字符数
-                })                                                           
+                chunk_item = {
+                    "chunk_id": (
+                        f"{document_id}:p{page_number}:c{chunk_index}"
+                        if document_id is not None
+                        else f"{filename}:p{page_number}:c{chunk_index}"
+                    ),
+                    "document_filename": filename,
+                    "page_number": page_number,
+                    "chunk_index": chunk_index,
+                    "text": chunk_text,
+                    "char_count": len(chunk_text),
+                }
+
+                if document_id is not None:
+                    chunk_item["document_id"] = document_id
+
+                chunks.append(chunk_item)
 
                 chunk_index += 1
 
@@ -94,8 +117,13 @@ def chunk_document(
             # 例如当前块结束于位置 500，重叠 80 个字符，则下一块从位置 420 开始
             start = end - overlap
 
+    document_result = dict(document)
+
+    if document_id is not None:
+        document_result["document_id"] = document_id
+
     return {
-        "document": document,              # 原样带回文档元信息（文件名、页数等）
+        "document": document_result,       # 带回文档元信息（文件名、页数等），新导入时含 document_id
         "chunk_settings": {                # 记录本次分块参数，方便实验复现/对比
             "chunk_size": chunk_size,      # 每块最大字符数
             "overlap": overlap,            # 相邻块重叠字符数
