@@ -3,6 +3,7 @@
 
 from typing import Any
 
+from src.config import DEFAULT_CONFIG
 from src.retrieval.similarity import search_chunks as bge_search_chunks
 from src.retrieval.bm25 import (
     build_bm25_index,
@@ -25,8 +26,8 @@ class UnifiedRetriever:
         chunk_result: dict[str, Any],
         embedded_result: dict[str, Any] | None = None,
         model: Any = None,
-        k1: float = 1.5,
-        b: float = 0.75
+        k1: float = DEFAULT_CONFIG.retrieval.bm25_k1,
+        b: float = DEFAULT_CONFIG.retrieval.bm25_b
     ) -> None:
         """初始化检索器。
 
@@ -133,10 +134,10 @@ class UnifiedRetriever:
     def search(
         self,
         query: str,
-        method: str = "hybrid_rrf",
-        top_k: int = 5,
-        candidate_k: int = 20,
-        rrf_k: int = 60
+        method: str = DEFAULT_CONFIG.retrieval.method,
+        top_k: int = DEFAULT_CONFIG.retrieval.top_k,
+        candidate_k: int = DEFAULT_CONFIG.retrieval.candidate_k,
+        rrf_k: int = DEFAULT_CONFIG.retrieval.rrf_k
     ) -> list[dict[str, Any]]:
         """使用指定检索方法查询文本块。
 

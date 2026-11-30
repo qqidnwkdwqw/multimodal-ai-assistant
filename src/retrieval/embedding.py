@@ -8,11 +8,13 @@ import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 
+from src.config import DEFAULT_CONFIG
 
-# 模型配置：集中管理，方便以后更换模型或运行设备
-MODEL_NAME = "BAAI/bge-small-zh-v1.5"  # 使用的中文 Embedding 模型
-DEVICE = "cpu"                         # 当前电脑使用 CPU，未来可以改为 cuda
-BATCH_SIZE = 8                         # 每批处理的文本数量
+
+# 模型配置：统一从 config 模块读取，方便集中管理
+MODEL_NAME = DEFAULT_CONFIG.embedding.model_name
+DEVICE = DEFAULT_CONFIG.embedding.device
+BATCH_SIZE = DEFAULT_CONFIG.embedding.batch_size
 
 
 # 加载 Embedding 模型
@@ -75,7 +77,9 @@ def encode_texts(
         batch_size=batch_size,
         show_progress_bar=True,  # 显示进度条
         convert_to_numpy=True,  # 返回 NumPy 数组，方便后续保存和计算
-        normalize_embeddings=True,  # 将每个向量归一化(单位向量，模为1)，方便后续计算余弦相似度
+        normalize_embeddings=(
+            DEFAULT_CONFIG.embedding.normalize_embeddings
+        ),
     )
 
     # 统一转换为 float32，减少向量存储空间
@@ -150,7 +154,9 @@ def embed_chunks(
             "model_name": model_name,
             "device": str(model.device),
             "batch_size": batch_size,
-            "normalize_embeddings": True,
+            "normalize_embeddings": (
+                DEFAULT_CONFIG.embedding.normalize_embeddings
+            ),
             "embedding_dimension": embedding_dimension,
         },
         "chunk_count": len(embedded_chunks),

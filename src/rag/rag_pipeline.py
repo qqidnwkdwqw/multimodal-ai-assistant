@@ -1,68 +1,68 @@
+"""RAG 主流程：协调检索、证据组织、Prompt 和 LLM 回答。"""
 
-# RAG 主流程模块：串联检索、证据组织、Prompt 构建和 LLM 回答生成
+from typing import Any, Protocol
 
-from typing import Any
+from src.config import DEFAULT_CONFIG
 
-from src.retrieval.retriever import UnifiedRetriever
 from src.retrieval.hybrid import (
     DEFAULT_CANDIDATE_K,
-    DEFAULT_RRF_K
+    DEFAULT_RRF_K,
 )
 from src.rag.context_builder import (
     build_context,
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_CHUNKS,
-    DEFAULT_MIN_OVERLAP
+    DEFAULT_MIN_OVERLAP,
 )
 from src.rag.prompt_builder import (
     build_prompt,
-    NO_EVIDENCE_RESPONSE
+    NO_EVIDENCE_RESPONSE,
 )
 from src.rag.llm_client import LLMClient
 from src.rag.citation_validator import validate_citations
 
 
-# 默认使用混合检索
-DEFAULT_RETRIEVAL_METHOD = "hybrid_rrf"
+DEFAULT_RETRIEVAL_METHOD = DEFAULT_CONFIG.retrieval.method
+DEFAULT_TOP_K = DEFAULT_CONFIG.retrieval.top_k
 
-# 默认返回前五条检索结果
-DEFAULT_TOP_K = 5
+
+class RetrieverProtocol(Protocol):
+    """RAG 主流程依赖的统一检索器接口。"""
+
+    def search(
+        self,
+        query: str,
+        method: str,
+        top_k: int,
+        candidate_k: int,
+        rrf_k: int,
+    ) -> list[dict[str, Any]]:
+        """根据问题返回统一格式的检索结果。"""
+        ...
 
 
 class RAGPipeline:
-    """统一管理 RAG 问答流程。
-
-    检索器和 LLM 客户端由外部初始化。
-    当前模块只负责协调各模块，不重复实现底层算法。
-    """
+    """统一管理 RAG 问答流程。"""
 
     def __init__(
         self,
-        retriever: UnifiedRetriever,
-        llm_client: LLMClient | None = None
+        retriever: RetrieverProtocol,
+        llm_client: LLMClient | None = None,
     ) -> None:
         """初始化 RAG 主流程。
 
         参数：
-            retriever：已经初始化的统一检索器。
+            retriever：实现统一 search 接口的检索器。
             llm_client：可选的 LLM 客户端。
-
-        说明：
-            不提供 LLM 客户端时，仍可调用 prepare()。
-            执行实际回答生成时，需要提供 LLM 客户端。
         """
 
-        # 检查检索器是否提供 search 方法
         if not callable(getattr(retriever, "search", None)):
             raise ValueError("retriever 必须提供 search 方法。")
 
-        # 检查模型客户端是否提供 generate 方法
         if llm_client is not None and not callable(
             getattr(llm_client, "generate", None)
         ):
-            raise ValueError(
-                "llm_client 必须提供 generate 方法。"
-            )
+            raise ValueError("llm_client 必须提供 generate 方法。")
 
         self.retriever = retriever
         self.llm_client = llm_client
@@ -76,12 +76,13 @@ class RAGPipeline:
         rrf_k: int = DEFAULT_RRF_K,
         max_context_chars: int = DEFAULT_MAX_CHARS,
         max_context_chunks: int = DEFAULT_MAX_CHUNKS,
-        min_overlap: int = DEFAULT_MIN_OVERLAP
+        min_overlap: int = DEFAULT_MIN_OVERLAP,
+        document_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """执行检索、证据组织和 Prompt 构建。
 
         参数：
-            query：用户输入的问题。
+            query：用户问题。
             method：检索方法。
             top_k：检索结果数量。
             candidate_k：混合检索候选数量。
@@ -89,6 +90,7 @@ class RAGPipeline:
             max_context_chars：上下文最大字符数。
             max_context_chunks：最多使用的证据数量。
             min_overlap：文本重叠判断的最小字符数。
+            document_ids：限定检索的文档 ID 列表。
 
         返回：
             query：处理后的用户问题。
@@ -98,33 +100,46 @@ class RAGPipeline:
             prompt_result：Prompt 构建结果。
         """
 
-        # 检查用户问题
         if not isinstance(query, str) or not query.strip():
             raise ValueError("用户问题不能为空。")
 
         clean_query = query.strip()
 
-        # 第一步：执行统一检索
-        retrieval_results = self.retriever.search(
-            query=clean_query,
-            method=method,
-            top_k=top_k,
-            candidate_k=candidate_k,
-            rrf_k=rrf_k
-        )
+        # 构建统一检索参数。
+        search_kwargs = {
+            "query": clean_query,
+            "method": method,
+            "top_k": top_k,
+            "candidate_k": candidate_k,
+            "rrf_k": rrf_k,
+        }
 
-        # 第二步：整理检索结果并生成证据
+        # 只有支持文档筛选的检索器才能接收 document_ids。
+        if document_ids is not None:
+            if not getattr(
+                self.retriever,
+                "supports_document_filter",
+                False,
+            ):
+                raise ValueError(
+                    "当前检索器不支持 document_ids 文档范围筛选。"
+                    "请使用 MultiDocumentRetriever。"
+                )
+
+            search_kwargs["document_ids"] = document_ids
+
+        retrieval_results = self.retriever.search(**search_kwargs)
+
         context_result = build_context(
             retrieval_results=retrieval_results,
             max_chars=max_context_chars,
             max_chunks=max_context_chunks,
-            min_overlap=min_overlap
+            min_overlap=min_overlap,
         )
 
-        # 第三步：构建模型输入
         prompt_result = build_prompt(
             query=clean_query,
-            context_result=context_result
+            context_result=context_result,
         )
 
         return {
@@ -132,7 +147,7 @@ class RAGPipeline:
             "retrieval_method": method,
             "retrieval_results": retrieval_results,
             "context_result": context_result,
-            "prompt_result": prompt_result
+            "prompt_result": prompt_result,
         }
 
     def ask(
@@ -146,7 +161,8 @@ class RAGPipeline:
         max_context_chunks: int = DEFAULT_MAX_CHUNKS,
         min_overlap: int = DEFAULT_MIN_OVERLAP,
         temperature: float | None = None,
-        max_tokens: int | None = None
+        max_tokens: int | None = None,
+        document_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """执行完整 RAG 问答并验证回答中的证据引用。
 
@@ -161,13 +177,14 @@ class RAGPipeline:
             min_overlap：文本重叠阈值。
             temperature：模型生成温度。
             max_tokens：最大生成 Token 数。
+            document_ids：限定检索的文档 ID 列表。
 
         返回：
             包含回答、检索结果、证据来源、
             引用验证结果和模型运行信息的字典。
         """
 
-        # 先完成检索、上下文组织和 Prompt 构建
+        # 将文档筛选条件传递给 prepare。
         prepared = self.prepare(
             query=query,
             method=method,
@@ -176,14 +193,14 @@ class RAGPipeline:
             rrf_k=rrf_k,
             max_context_chars=max_context_chars,
             max_context_chunks=max_context_chunks,
-            min_overlap=min_overlap
+            min_overlap=min_overlap,
+            document_ids=document_ids,
         )
 
         retrieval_results = prepared["retrieval_results"]
         context_result = prepared["context_result"]
         prompt_result = prepared["prompt_result"]
 
-        # 整理统一返回字段
         result = {
             "query": prepared["query"],
             "retrieval_method": prepared["retrieval_method"],
@@ -193,49 +210,43 @@ class RAGPipeline:
             "available_evidence_ids": prompt_result["evidence_ids"],
             "context_used_chars": context_result["used_chars"],
             "context_truncated": context_result["truncated"],
-            "citation_check": None
+            "citation_check": None,
         }
 
-        # 第四步：检查是否存在可用证据
+        # 没有可用证据时不调用 LLM。
         if not prompt_result["has_evidence"]:
-
-            # 区分没有检索结果和上下文空间不足
             status = (
                 "no_evidence"
                 if not retrieval_results
                 else "no_usable_context"
             )
 
-            # 没有证据时不调用模型，也不执行引用验证
             result.update({
                 "answer": NO_EVIDENCE_RESPONSE,
                 "status": status,
                 "citation_check": {
                     "status": "not_applicable",
-                    "reason": "no_usable_evidence"
+                    "reason": "no_usable_evidence",
                 },
                 "model": None,
                 "finish_reason": None,
-                "usage": None
+                "usage": None,
             })
 
             return result
 
-        # 有证据时必须配置模型客户端
         if self.llm_client is None:
             raise RuntimeError(
                 "尚未配置 LLM 客户端，无法生成回答。"
                 "可以先使用 prepare() 检查检索和 Prompt。"
             )
 
-        # 第五步：调用 LLM 生成回答
         generation_result = self.llm_client.generate(
             messages=prompt_result["messages"],
             temperature=temperature,
-            max_tokens=max_tokens
+            max_tokens=max_tokens,
         )
 
-        # 检查模型返回的数据格式
         if not isinstance(generation_result, dict):
             raise RuntimeError("LLM 返回的数据格式不正确。")
 
@@ -246,22 +257,18 @@ class RAGPipeline:
 
         answer = answer.strip()
 
-        # 第六步：验证回答中的证据引用
         citation_result = validate_citations(
             answer=answer,
-            evidences=result["evidences"]
+            evidences=result["evidences"],
         )
 
-        # 第七步：合并回答、引用检查和模型运行信息
         result.update({
             "answer": answer,
             "status": "generated",
             "citation_check": citation_result,
             "model": generation_result.get("model"),
-            "finish_reason": generation_result.get(
-                "finish_reason"
-            ),
-            "usage": generation_result.get("usage")
+            "finish_reason": generation_result.get("finish_reason"),
+            "usage": generation_result.get("usage"),
         })
 
         return result

@@ -8,11 +8,12 @@ from typing import Any
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from src.config import DEFAULT_CONFIG
 from src.retrieval.embedding import DEVICE, load_embedding_model
 
 
 # BGE 模型针对短文本查询推荐使用的指令。这句指令就像是一个“开关”，激活了模型内部专门处理 Query 的神经元
-QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
+QUERY_INSTRUCTION = DEFAULT_CONFIG.retrieval.query_instruction
 
 
 # 将用户输入的问题转换为 Embedding 向量
@@ -35,7 +36,9 @@ def encode_query(
     query_embedding = model.encode(
         [instructed_query],
         convert_to_numpy=True,
-        normalize_embeddings=True,
+        normalize_embeddings=(
+            DEFAULT_CONFIG.embedding.normalize_embeddings
+        ),
         show_progress_bar=False,
     )
 
@@ -122,7 +125,7 @@ def search_chunks(
     query: str,                         # 用户输入的检索问题
     embedded_result: dict[str, Any],    # 已经完成向量化的完整文档数据
     model: SentenceTransformer,         # 与文档向量使用相同的 Embedding 模型
-    top_k: int = 5,                      # 最终返回相似度最高的文本块数量
+    top_k: int = DEFAULT_CONFIG.retrieval.top_k,
 ) -> list[dict[str, Any]]:
 
     # 检查需要返回的结果数量
@@ -198,6 +201,7 @@ def search_chunks(
         results.append({
             "rank": rank,
             "chunk_id": chunk.get("chunk_id"),
+            "document_id": chunk.get("document_id"),
             "document_filename": chunk.get("document_filename"),
             "page_number": chunk.get("page_number"),
             "text": chunk.get("text"),
@@ -262,8 +266,12 @@ def main() -> None:
     raw_top_k = input("返回前几个结果（默认 5）：").strip()
 
     try:
-        # 用户没有输入数量时，默认返回前 5 个结果
-        top_k = int(raw_top_k) if raw_top_k else 5
+        # 用户没有输入数量时，使用统一配置的默认结果数量
+        top_k = (
+            int(raw_top_k)
+            if raw_top_k
+            else DEFAULT_CONFIG.retrieval.top_k
+        )
 
         # 执行语义检索
         results = search_chunks(

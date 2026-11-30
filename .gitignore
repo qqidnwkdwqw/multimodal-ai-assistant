@@ -46,3 +46,12 @@ Thumbs.db
 # Office 临时文件
 ~$*
 ~WRL*.tmp
+
+# docs 目录整体保持忽略，仅跟踪 API 参考文档
+!docs/
+docs/*
+!docs/API_REFERENCE.md
+
+# Python packaging artifacts（*.egg-info/ 已在文件开头定义）
+/build/
+/dist/

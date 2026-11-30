@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.config import DEFAULT_CONFIG
 from src.document_parser.text_cleaner import clean_document
 from src.document_parser.text_chunker import chunk_document
 
@@ -75,8 +76,8 @@ def process_document() -> None:
     # 使用清理后的结果进行分块
     chunk_result = chunk_document(
         cleaned_result,
-        chunk_size=500,
-        overlap=80
+        chunk_size=DEFAULT_CONFIG.chunking.chunk_size,
+        overlap=DEFAULT_CONFIG.chunking.overlap
     )
     save_json(chunk_result, CHUNK_OUTPUT_PATH)
 

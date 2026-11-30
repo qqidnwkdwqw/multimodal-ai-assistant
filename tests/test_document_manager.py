@@ -8,7 +8,6 @@ from pathlib import Path
 
 from src.document_store.document_manager import DocumentManager
 
-
 class FakeEmbeddingModel:
     """模拟 Embedding 模型，避免加载真实模型。"""
 
@@ -22,7 +21,6 @@ class FakeEmbeddingModel:
             ],
             dtype=np.float32,
         )
-
 
 def create_pdf(pdf_path):
     """创建临时 PDF 测试文件。"""

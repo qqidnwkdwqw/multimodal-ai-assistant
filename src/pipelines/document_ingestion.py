@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from src.config import DEFAULT_CONFIG
 from src.document_parser.pdf_parser import parse_pdf
 from src.document_parser.text_cleaner import clean_document
 from src.document_parser.text_chunker import chunk_document
@@ -27,17 +29,19 @@ DEFAULT_PROCESSED_ROOT = (
     PROJECT_ROOT / "data" / "processed" / "documents"
 )
 
-DEFAULT_CHUNK_SIZE = 500
-DEFAULT_OVERLAP = 80
+DEFAULT_CHUNK_SIZE = DEFAULT_CONFIG.chunking.chunk_size
+DEFAULT_OVERLAP = DEFAULT_CONFIG.chunking.overlap
 
 
-def _calculate_sha256(file_path: Path) -> str:
-    """计算文件 SHA256，用于记录原始文件完整性。"""
+def calculate_sha256(file_path: str | Path) -> str:
+    """计算文件 SHA-256。
+
+    使用分块读取，避免一次性将整个 PDF 加载到内存。
+    """
 
     digest = hashlib.sha256()
 
-    with file_path.open("rb") as file_handle:
-        # 分块读取文件内容，避免大文件一次性占满内存
+    with Path(file_path).open("rb") as file_handle:
         for block in iter(
             lambda: file_handle.read(1024 * 1024),
             b"",
@@ -45,6 +49,12 @@ def _calculate_sha256(file_path: Path) -> str:
             digest.update(block)
 
     return digest.hexdigest()
+
+
+def _calculate_sha256(file_path: Path) -> str:
+    """兼容旧内部函数调用。"""
+
+    return calculate_sha256(file_path)
 
 
 def _save_json(path: Path, data: dict[str, Any]) -> None:
@@ -67,6 +77,7 @@ def ingest_pdf(
     header_texts: set[str] | None = None,
     raw_root: str | Path = DEFAULT_RAW_ROOT,
     processed_root: str | Path = DEFAULT_PROCESSED_ROOT,
+    sha256: str | None = None,
 ) -> dict[str, Any]:
     """导入一份 PDF：解析、清洗、分块、向量化并保存全部产物。
 
@@ -108,8 +119,20 @@ def ingest_pdf(
     # 每次导入生成独立 UUID，同名 PDF 也不会发生 ID 冲突
     document_id = uuid4().hex
 
-    # 单独记录文件内容摘要，方便以后实现重复文件检测
-    sha256_hex = _calculate_sha256(source_path)
+    # 优先复用上层已经计算的 SHA-256。
+    # 直接调用 ingest_pdf() 时仍然自动计算。
+    if sha256 is None:
+        sha256_hex = calculate_sha256(source_path)
+    else:
+        if (
+            not isinstance(sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", sha256)
+        ):
+            raise ValueError(
+                "sha256 必须是 64 位小写十六进制字符串。"
+            )
+
+        sha256_hex = sha256
 
     # 第一步：解析 PDF
     parsed_result = parse_pdf(source_path)

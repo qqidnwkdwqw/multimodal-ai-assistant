@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.config import DEFAULT_CONFIG
 from src.retrieval.embedding import DEVICE, load_embedding_model
 from src.retrieval.similarity import search_chunks as dense_search_chunks
 from src.retrieval.bm25 import (
@@ -13,11 +14,11 @@ from src.retrieval.bm25 import (
 )
 
 
-# RRF 默认参数
-DEFAULT_RRF_K = 60
+# RRF 默认参数：统一从 config 模块读取
+DEFAULT_RRF_K = DEFAULT_CONFIG.retrieval.rrf_k
 
 # 每个检索器参与融合的候选数量
-DEFAULT_CANDIDATE_K = 20
+DEFAULT_CANDIDATE_K = DEFAULT_CONFIG.retrieval.candidate_k
 
 
 def validate_corpus_compatibility(
@@ -108,7 +109,7 @@ def validate_corpus_compatibility(
 def reciprocal_rank_fusion(
     dense_results: list[dict[str, Any]],
     bm25_results: list[dict[str, Any]],
-    top_k: int = 5,
+    top_k: int = DEFAULT_CONFIG.retrieval.top_k,
     rrf_k: int = DEFAULT_RRF_K
 ) -> list[dict[str, Any]]:
     """根据两组检索结果的排名计算 RRF 融合分数。
@@ -162,6 +163,7 @@ def reciprocal_rank_fusion(
 
                 fused_results[chunk_id] = {
                     "chunk_id": chunk_id,
+                    "document_id": result.get("document_id"),
                     "document_filename": result.get("document_filename"),
                     "page_number": result.get("page_number"),
                     "text": result.get("text"),
@@ -184,10 +186,26 @@ def reciprocal_rank_fusion(
 
             # 两个检索器之间只需共享 chunk_id
             # 优先保留已有来源信息，缺失时补齐
-            for field in ("document_filename", "page_number", "text"):
+            for field in (
+                "document_id",
+                "document_filename",
+                "page_number",
+                "text"
+            ):
+                incoming_value = result.get(field)
+
+                # 同一 chunk_id 不允许对应不同来源或不同正文。
+                if (
+                    item[field] is not None
+                    and incoming_value is not None
+                    and item[field] != incoming_value
+                ):
+                    raise ValueError(
+                        f"两个检索器的来源信息不一致：{chunk_id}，字段：{field}"
+                    )
 
                 if item[field] is None:
-                    item[field] = result.get(field)
+                    item[field] = incoming_value
 
             # 保存当前文本块在该检索器中的排名
             item[rank_key] = rank
@@ -234,7 +252,7 @@ def search_chunks(
     embedded_result: dict[str, Any],
     bm25_index: dict[str, Any],
     model: Any,
-    top_k: int = 5,
+    top_k: int = DEFAULT_CONFIG.retrieval.top_k,
     candidate_k: int = DEFAULT_CANDIDATE_K,
     rrf_k: int = DEFAULT_RRF_K
 ) -> list[dict[str, Any]]:
@@ -333,7 +351,11 @@ def main() -> None:
     raw_top_k = input("返回结果数量（默认 5）：").strip()
 
     try:
-        top_k = int(raw_top_k) if raw_top_k else 5
+        top_k = (
+            int(raw_top_k)
+            if raw_top_k
+            else DEFAULT_CONFIG.retrieval.top_k
+        )
 
         if top_k <= 0:
             raise ValueError("Top-K 必须大于 0。")

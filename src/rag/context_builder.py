@@ -3,15 +3,17 @@
 
 from typing import Any
 
+from src.config import DEFAULT_CONFIG
+
 
 # 默认上下文最大字符数
-DEFAULT_MAX_CHARS = 4000
+DEFAULT_MAX_CHARS = DEFAULT_CONFIG.context.max_chars
 
 # 默认最多使用的证据数量
-DEFAULT_MAX_CHUNKS = 5
+DEFAULT_MAX_CHUNKS = DEFAULT_CONFIG.context.max_chunks
 
 # 至少匹配这么多字符，才认为存在相邻文本重叠
-DEFAULT_MIN_OVERLAP = 30
+DEFAULT_MIN_OVERLAP = DEFAULT_CONFIG.context.min_overlap
 
 
 def find_text_overlap(
@@ -104,7 +106,8 @@ def format_evidence(
     document_filename: str,
     page_number: int | None,
     chunk_id: str,
-    text: str
+    text: str,
+    document_id: str | None = None
 ) -> str:
     """将一条证据转换为 LLM 可读取的文本格式。
 
@@ -114,6 +117,7 @@ def format_evidence(
         page_number：原始文档页码。
         chunk_id：原始文本块 ID。
         text：实际采用的证据内容。
+        document_id：文档登记 ID，旧数据没有时保持原格式。
 
     返回：
         包含来源信息和正文的格式化文本。
@@ -126,10 +130,18 @@ def format_evidence(
         else "未提供"
     )
 
+    # 旧数据没有 document_id 时不改变原有格式。
+    document_id_line = (
+        f"文档 ID：{document_id}\n"
+        if document_id is not None
+        else ""
+    )
+
     # 证据编号用于后续回答引用
     return (
         f"[证据 {evidence_id}]\n"
         f"来源文档：{document_filename}\n"
+        f"{document_id_line}"
         f"页码：{page_label}\n"
         f"文本块：{chunk_id}\n"
         f"正文：\n{text}"
@@ -212,6 +224,7 @@ def build_context(
             raise ValueError("检索结果中的文本块必须是字典。")
 
         chunk_id = result.get("chunk_id")
+        document_id = result.get("document_id")
         document_filename = result.get("document_filename")
         page_number = result.get("page_number")
         text = result.get("text")
@@ -227,6 +240,12 @@ def build_context(
         ):
             raise ValueError("检索结果缺少有效来源文件名。")
 
+        if document_id is not None and (
+            not isinstance(document_id, str)
+            or not document_id.strip()
+        ):
+            raise ValueError("document_id 必须是非空字符串或 None。")
+
         # 页码可以缺省，但不能使用无效数值
         if page_number is not None and (
             isinstance(page_number, bool)
@@ -240,15 +259,33 @@ def build_context(
             raise ValueError("检索结果包含空文本。")
 
         # 同一个文本块只采用一次
-        if chunk_id in used_chunk_ids:
+        chunk_key = (
+            (document_id, chunk_id)
+            if document_id is not None
+            else (None, chunk_id)
+        )
+
+        if chunk_key in used_chunk_ids:
             continue
 
         # 查找同一文件、同一页已采用的证据
         previous_texts = [
             item["text"]
             for item in previous_evidences
-            if item["document_filename"] == document_filename
-            and item["page_number"] == page_number
+            if (
+                item["page_number"] == page_number
+                and (
+                    (
+                        document_id is not None
+                        and item["document_id"] == document_id
+                    )
+                    or (
+                        document_id is None
+                        and item["document_id"] is None
+                        and item["document_filename"] == document_filename
+                    )
+                )
+            )
         ]
 
         # 尝试去除文本块之间的重复内容
@@ -271,7 +308,8 @@ def build_context(
             document_filename=document_filename,
             page_number=page_number,
             chunk_id=chunk_id,
-            text=""
+            text="",
+            document_id=document_id
         )
 
         # 证据之间保留两个换行
@@ -308,14 +346,15 @@ def build_context(
             document_filename=document_filename,
             page_number=page_number,
             chunk_id=chunk_id,
-            text=selected_text
+            text=selected_text,
+            document_id=document_id
         )
 
         # 保存供 LLM 使用的文本
         context_parts.append(separator + evidence_text)
 
         # 保存结构化来源信息
-        evidences.append({
+        evidence = {
             "evidence_id": evidence_id,
             "chunk_id": chunk_id,
             "document_filename": document_filename,
@@ -325,17 +364,23 @@ def build_context(
             "score": result.get("score"),
             "text": selected_text,
             "is_truncated": is_truncated
-        })
+        }
+
+        if document_id is not None:
+            evidence["document_id"] = document_id
+
+        evidences.append(evidence)
 
         # 仅记录实际提供给 LLM 的正文
         # 避免删除尚未放入上下文的原文内容
         previous_evidences.append({
+            "document_id": document_id,
             "document_filename": document_filename,
             "page_number": page_number,
             "text": selected_text
         })
 
-        used_chunk_ids.add(chunk_id)
+        used_chunk_ids.add(chunk_key)
 
         # 当前证据已占满字符预算
         if is_truncated:

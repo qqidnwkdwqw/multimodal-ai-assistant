@@ -10,12 +10,14 @@ from typing import Any
 
 import jieba
 
+from src.config import DEFAULT_CONFIG
+
 # 只保留中文、英文、数字和下划线
 TOKEN_PATTERN = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9_]+$")
 
-# BM25 默认参数
-DEFAULT_K1 = 1.5
-DEFAULT_B = 0.75
+# BM25 默认参数：统一从 config 模块读取
+DEFAULT_K1 = DEFAULT_CONFIG.retrieval.bm25_k1
+DEFAULT_B = DEFAULT_CONFIG.retrieval.bm25_b
 
 
 def tokenize_text(text: str) -> list[str]:
@@ -196,7 +198,7 @@ def build_bm25_index(
 def search_chunks(
     query: str,
     bm25_index: dict[str, Any],
-    top_k: int = 5
+    top_k: int = DEFAULT_CONFIG.retrieval.top_k
 ) -> list[dict[str, Any]]:
     """执行 BM25 检索，返回分数最高的文本块。
 
@@ -343,6 +345,7 @@ def search_chunks(
         results.append({
             "rank": rank,
             "chunk_id": chunk["chunk_id"],
+            "document_id": chunk.get("document_id"),
             "document_filename": chunk.get("document_filename"),
             "page_number": chunk.get("page_number"),
             "text": chunk["text"],
@@ -414,8 +417,12 @@ def main() -> None:
     ).strip()
 
     try:
-        # 未填写 Top-K 时默认使用 5
-        top_k = int(raw_top_k) if raw_top_k else 5
+        # 未填写 Top-K 时使用统一配置的默认值
+        top_k = (
+            int(raw_top_k)
+            if raw_top_k
+            else DEFAULT_CONFIG.retrieval.top_k
+        )
 
         # 调用 BM25 检索函数
         results = search_chunks(

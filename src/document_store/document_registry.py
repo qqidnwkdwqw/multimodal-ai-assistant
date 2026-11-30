@@ -90,6 +90,18 @@ class DocumentRegistry:
             raise ValueError("document_id 必须是 32 位小写十六进制字符串。")
 
     @staticmethod
+    def _validate_sha256(sha256: str) -> None:
+        """检查 SHA-256 是否为合法的 64 位十六进制字符串。"""
+
+        if (
+            not isinstance(sha256, str)
+            or not SHA256_PATTERN.fullmatch(sha256)
+        ):
+            raise ValueError(
+                "sha256 必须是 64 位小写十六进制字符串。"
+            )
+
+    @staticmethod
     def _validate_manifest(manifest: dict[str, Any]) -> None:
         """检查 Manifest 是否包含合法的登记信息。"""
 
@@ -191,6 +203,95 @@ class DocumentRegistry:
 
             return cursor.rowcount == 1
 
+    def register_document_if_new(
+        self,
+        manifest: dict[str, Any],
+    ) -> dict[str, Any]:
+        """原子检查 SHA-256 并登记新文档。
+
+        参数：
+            manifest：完整的文档 Manifest。
+
+        返回：
+            registered=True：
+                新文档登记成功。
+
+            registered=False：
+                相同 SHA-256 的文档已经存在，
+                existing_document 返回已有文档。
+
+        使用 BEGIN IMMEDIATE 保证检查和插入过程
+        在 SQLite 写事务中串行执行。
+        """
+
+        self._validate_manifest(manifest)
+
+        with self._connection() as connection:
+
+            # 先获取写事务锁，避免并发检查与登记产生竞争。
+            connection.execute("BEGIN IMMEDIATE")
+
+            # 在同一个事务中再次检查文件内容。
+            existing_row = connection.execute(
+                """
+                SELECT *
+                FROM documents
+                WHERE sha256 = ?
+                ORDER BY imported_at ASC, document_id ASC
+                LIMIT 1
+                """,
+                (manifest["sha256"],),
+            ).fetchone()
+
+            if existing_row is not None:
+                return {
+                    "registered": False,
+                    "existing_document": self._row_to_dict(
+                        existing_row
+                    ),
+                }
+
+            cursor = connection.execute(
+                """
+                INSERT INTO documents (
+                    document_id,
+                    original_filename,
+                    stored_filename,
+                    sha256,
+                    imported_at,
+                    status,
+                    page_count,
+                    chunk_count,
+                    settings_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    manifest["document_id"],
+                    manifest["original_filename"],
+                    manifest["stored_filename"],
+                    manifest["sha256"],
+                    manifest["imported_at"],
+                    manifest["status"],
+                    manifest["page_count"],
+                    manifest["chunk_count"],
+                    json.dumps(
+                        manifest.get("settings", {}),
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "新文档登记失败，数据库没有插入记录。"
+                )
+
+            return {
+                "registered": True,
+                "existing_document": None,
+            }
+
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         """将数据库记录转换为 Python 字典。"""
@@ -219,6 +320,42 @@ class DocumentRegistry:
                 WHERE document_id = ?
                 """,
                 (document_id,),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._row_to_dict(row)
+
+    def find_document_by_sha256(
+        self,
+        sha256: str,
+    ) -> dict[str, Any] | None:
+        """根据文件 SHA-256 查询已经登记的文档。
+
+        参数：
+            sha256：原始 PDF 文件的 SHA-256。
+
+        返回：
+            找到时返回文档记录；
+            没有找到时返回 None。
+
+        如果历史数据中已经存在多份相同 SHA-256 的文档，
+        固定返回最早登记的一份，保证查询结果稳定。
+        """
+
+        self._validate_sha256(sha256)
+
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT *
+                FROM documents
+                WHERE sha256 = ?
+                ORDER BY imported_at ASC, document_id ASC
+                LIMIT 1
+                """,
+                (sha256,),
             ).fetchone()
 
         if row is None:

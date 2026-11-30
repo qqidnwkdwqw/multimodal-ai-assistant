@@ -5,12 +5,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.config import DEFAULT_CONFIG
+
 
 # 核心分块函数：接收 PDF 解析结果，返回带有来源信息的文本块
 def chunk_document(
     parsed_result: dict[str, Any],
-    chunk_size: int = 500,
-    overlap: int = 80,
+    chunk_size: int = DEFAULT_CONFIG.chunking.chunk_size,
+    overlap: int = DEFAULT_CONFIG.chunking.overlap,
     document_id: str | None = None,
 ) -> dict[str, Any]:
 
