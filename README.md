@@ -7,19 +7,23 @@
 | 能力 | 说明 |
 |---|---|
 | 文档解析 | PyMuPDF 提取 PDF 文本，清理页眉页脚，固定窗口分块（500 字符 / 80 重叠），每块保留文件名、页码等溯源信息 |
+| 文档管理 | 统一导入流水线：每次导入生成独立 document_id，保存五种 JSON 产物与归档 PDF，SQLite 登记元数据；基于文件 SHA-256 的重复检测与幂等导入（重复文件直接返回已有 document_id，不重复解析与向量化） |
+| 批量导入 | 扫描目录批量导入 PDF：支持递归扫描、按文件名配置页眉、单份失败继续处理；Embedding 模型按需只加载一次；自动跳过库内重复与批内重复文件并输出 skipped 统计 |
+| 多文档检索 | `MultiDocumentRetriever` 汇总已登记文档，支持 `document_ids` 限定检索范围、跨文档 BGE/BM25/Hybrid 检索与检索索引缓存 |
 | 多路检索 | BM25 关键词检索、BGE 语义检索、RRF 混合检索，由 `UnifiedRetriever` 提供统一调用接口 |
+| 统一配置 | `src/config.py` 集中管理模型、分块、检索、上下文四组默认参数（冻结 dataclass），各模块公开常量与函数默认值统一从配置读取，显式传参仍然优先 |
 | 检索评估 | 基于人工标注的三级相关性评估集，计算 Recall@K、MRR、nDCG@K，支持分类统计、失败分析与多方法对比报告 |
 | RAG 问答 | 证据去重与上下文组织、强制引用约束的 Prompt、OpenAI 兼容协议调用 LLM，回答附带 `[E1]` 形式证据引用，自动校验引用合法性 |
-| 回答质量评估 | 独立 LLM 评判回答中的事实陈述是否被证据支持，计算 Faithfulness 分数，并通过负向测试验证评估可靠性 |
-| 自动化测试 | pytest 单元测试覆盖文档解析、检索、评估、RAG 与回答质量评估各模块 |
+| 回答质量评估 | 独立 LLM 评判回答中的事实陈述是否被证据支持，计算 Faithfulness 分数，并通过负向测试验证评估可靠性；另有独立的回答相关性评估（Answer Relevance，0～4 评分归一化到 0～1） |
+| 自动化测试 | pytest 单元测试覆盖文档解析、文档管理、批量导入与去重、检索、评估、RAG 与回答质量评估各模块 |
 
 ## 系统流程
 
 ```mermaid
 flowchart TD
-    subgraph A[文档处理]
+    subgraph A[文档导入与登记]
         direction LR
-        A1[PDF 文档] --> A2[parse_pdf<br/>文本提取] --> A3[clean_document<br/>清理] --> A4[chunk_document<br/>分块]
+        A1[PDF 文件 / 文件夹] --> A2[import_pdf / import_directory<br/>SHA-256 查重] --> A3[ingest_pdf<br/>解析→清洗→分块→向量化] --> A4[五种 JSON 产物 + Manifest] --> A5[SQLite 原子登记]
     end
 
     A4 --> B1
@@ -45,7 +49,7 @@ flowchart TD
 
 ## 环境配置
 
-- Python 3.11（Conda 环境）
+- Python 3.11（`environment.yml` 定义；本地开发测试环境亦使用项目 `.venv`，Python 3.13）
 - 检索与向量化当前以 CPU 运行（BAAI/bge-small-zh-v1.5）
 
 ```bash
@@ -60,7 +64,7 @@ pip install sentence-transformers jieba openai python-dotenv
 
 | 依赖 | 用途 |
 |---|---|
-| pymupdf / pdfplumber | PDF 文本解析 |
+| pymupdf / pdfplumber | PDF 文本解析与测试用 PDF 生成 |
 | sentence-transformers | 加载 BGE 中文 Embedding 模型（首次运行自动下载） |
 | jieba | BM25 的中文分词 |
 | openai | LLM 调用（OpenAI 兼容协议；RAG 生成默认 DeepSeek，忠实度评估使用 OpenAI 评估模型） |
@@ -93,7 +97,9 @@ multimodal-ai-assistant/
 ├── configs/                      # 配置目录
 ├── data/
 │   ├── raw/                      # 原始 PDF（内容不入库）
-│   ├── processed/                # 解析、清理、分块、向量化的中间数据（内容不入库）
+│   ├── processed/
+│   │   ├── documents/            # 统一导入流水线产物（<document_id>/ 五种 JSON，内容不入库）
+│   │   └── ...                   # 解析、清理、分块、向量化的中间数据（内容不入库）
 │   └── evaluation/               # 人工标注的检索评估集
 ├── docs/                         # 项目规划与接口文档
 ├── experiments/
@@ -102,8 +108,11 @@ multimodal-ai-assistant/
 ├── outputs/
 │   └── evaluation/               # 检索评估实验报告
 ├── src/
+│   ├── config.py                 # 统一配置：模型、分块、检索、上下文默认参数
 │   ├── document_parser/          # 文档解析：PDF 解析、文本清理、分块、流水线编排
-│   ├── retrieval/                # 检索：Embedding、BM25、混合检索、评估与对比实验
+│   ├── document_store/           # 文档管理：文件存储、SQLite 登记、统一管理接口
+│   ├── pipelines/                # 导入流水线：单文档导入、批量导入
+│   ├── retrieval/                # 检索：Embedding、BM25、混合检索、多文档检索、评估与对比实验
 │   └── rag/                      # RAG：上下文构建、Prompt、引用验证、LLM 客户端、主流程、忠实度评估
 ├── tests/                        # pytest 单元测试
 ├── .env.example                  # 环境变量示例
@@ -114,29 +123,99 @@ multimodal-ai-assistant/
 
 | 模块 | 主要文件 | 职责 |
 |---|---|---|
+| `src/` | `config.py` | 统一配置入口 `DEFAULT_CONFIG`：四组冻结配置（Embedding / 分块 / 检索 / 上下文），各模块公开常量与函数默认值统一读取 |
 | `src/document_parser/` | `pdf_parser.py` | 提取 PDF 文本与元数据，输出 `{document, pages}` 结构 |
 | | `text_cleaner.py` | 删除重复页眉、页脚页码，压缩空行，保留文档结构 |
-| | `text_chunker.py` | 按页切分固定长度、带重叠的文本块，生成 `chunk_id` 溯源信息 |
+| | `text_chunker.py` | 按页切分固定长度、带重叠的文本块，生成 `chunk_id` 溯源信息（支持 document_id 前缀） |
 | | `process_document.py` | 编排「清理 → 分块 → 落盘」的文档处理流水线 |
+| `src/document_store/` | `document_registry.py` | SQLite 文档登记：分页查询、SHA-256 查询（`find_document_by_sha256`）、原子登记（`register_document_if_new`，BEGIN IMMEDIATE） |
+| | `document_store.py` | 文件存储管理：产物定位、Manifest 读取、路径越界防护、文档删除 |
+| | `document_manager.py` | 统一业务接口：`import_pdf`（去重+幂等登记）、`import_directory`（批量）、`check_duplicate_pdf`、列表/详情/产物/删除/同步 |
+| `src/pipelines/` | `document_ingestion.py` | 单文档导入流水线 `ingest_pdf`：解析→清洗→分块→向量化→归档→五种 JSON 产物；`calculate_sha256` |
+| | `batch_ingestion.py` | 批量导入 `ingest_pdf_directory`：目录扫描、查重跳过、模型按需加载、逐文档统计 |
 | `src/retrieval/` | `embedding.py` | BGE 模型加载与批量向量化，输出归一化向量 |
 | | `bm25.py` | jieba 分词 + BM25 索引构建与关键词检索 |
 | | `hybrid.py` | BGE 与 BM25 的 RRF（Reciprocal Rank Fusion）排名融合 |
 | | `retriever.py` | `UnifiedRetriever` 统一封装三种检索方法，复用模型与索引 |
+| | `multi_document_retriever.py` | `MultiDocumentRetriever` 多文档检索适配层：document_ids 筛选、跨文档索引缓存、模型复用 |
 | | `evaluation.py` | Recall@K、MRR、nDCG@K 指标计算 |
 | | `run_evaluation.py` | BGE 检索评估入口：数据校验、真实检索、分类统计、失败分析 |
 | | `compare_retrieval.py` | 三方法对比实验：统一评估、逐题 nDCG 对比、生成报告 |
 | `src/rag/` | `context_builder.py` | 证据组织：编号、去重（重叠检测）、上下文长度控制 |
 | | `prompt_builder.py` | 系统提示词与引用规则，无证据时的固定回答 |
 | | `llm_client.py` | LLM 客户端：消息校验、请求与异常处理（OpenAI 兼容协议） |
-| | `rag_pipeline.py` | `prepare()` 准备检索与 Prompt，`ask()` 执行完整 RAG 问答 |
+| | `rag_pipeline.py` | `prepare()` 准备检索与 Prompt，`ask()` 执行完整 RAG 问答（支持 document_ids 文档筛选） |
 | | `citation_validator.py` | 校验回答中的证据引用编号（如 `[E1]`）是否合法 |
 | | `faithfulness_evaluator.py` | LLM 评判回答的事实陈述是否被证据支持，计算 Faithfulness 分数 |
+| | `answer_relevance_evaluator.py` | LLM 评判回答与用户问题的相关性：0～4 原始评分归一化到 0～1，含评分理由与覆盖/遗漏/无关内容分析 |
 
 ## 快速开始
 
-以下命令均在项目根目录执行。文档处理、向量化、单路检索为交互式命令，评估与对比实验使用固定路径。
+以下命令均在项目根目录执行。文档处理、向量化、单路检索为交互式命令，评估与对比实验使用固定路径；文档导入与检索推荐以代码方式调用。
 
-### 1. 文档处理
+### 1. 文档导入（代码方式）
+
+```python
+from src.document_store.document_manager import DocumentManager
+
+# 指定数据目录（默认 data/raw 与 data/processed/documents）
+manager = DocumentManager(
+    registry_path="data/document_registry.sqlite3",
+    raw_root="data/raw",
+    processed_root="data/processed/documents",
+)
+
+# 单文档导入：首次导入返回 status=completed 与新 document_id；
+# 内容重复（SHA-256 相同）时返回 status=skipped 与已有 document_id，不重复解析/向量化
+result = manager.import_pdf("path/to/sample.pdf")
+print(result["status"], result["document_id"])
+
+# 批量导入目录：支持 recursive、continue_on_error、按文件名配置页眉；
+# 自动跳过库内重复与批内重复文件，模型只加载一次
+batch = manager.import_directory(
+    directory_path="path/to/pdf_folder",
+    recursive=True,
+)
+print(batch["success_count"], batch["skipped_count"], batch["failure_count"])
+
+# 导入前重复检测（不解析、不加载模型）
+inspection = manager.check_duplicate_pdf("path/to/sample.pdf")
+print(inspection["duplicate"], inspection["sha256"])
+
+# 查询与产物读取
+documents = manager.list_documents()
+chunks = manager.get_artifact(documents["items"][0]["document_id"], "chunks.json")
+```
+
+### 2. 多文档检索与 RAG（代码方式）
+
+```python
+from src.document_store.document_manager import DocumentManager
+from src.retrieval.embedding import load_embedding_model
+from src.retrieval.multi_document_retriever import MultiDocumentRetriever
+from src.rag.rag_pipeline import RAGPipeline
+
+manager = DocumentManager()
+model = load_embedding_model()
+
+# 多文档检索器：汇总全部已登记文档；document_ids 可限定检索范围
+retriever = MultiDocumentRetriever(document_manager=manager, model=model)
+
+pipeline = RAGPipeline(retriever=retriever)
+
+prepared = pipeline.prepare(
+    query="操作系统有哪些主要功能？",
+    document_ids=[doc["document_id"] for doc in manager.list_documents()["items"]],
+)
+for evidence in prepared["context_result"]["evidences"]:
+    print(evidence["evidence_id"], evidence["document_filename"], evidence["page_number"])
+```
+
+- `prepare()` 只执行检索、证据组织与 Prompt 构建，不调用 LLM，便于单独调试检索环节。
+- `ask()` 在 `prepare()` 基础上调用 LLM 生成回答；无可用证据时直接返回固定提示，不调用模型。
+- 使用旧检索器（`UnifiedRetriever`）时不传 `document_ids`，接口完全兼容。
+
+### 3. 文档处理（交互式命令）
 
 ```bash
 # 解析 PDF 并保存为 JSON（交互式输入路径）
@@ -146,7 +225,7 @@ python -m src.document_parser.save_parsed_pdf
 python -m src.document_parser.process_document
 ```
 
-### 2. 向量化与检索
+### 4. 向量化与检索（交互式命令）
 
 ```bash
 # 对分块结果生成 Embedding 向量（交互式输入路径，首次运行下载模型）
@@ -156,7 +235,7 @@ python -m src.retrieval.embedding
 python -m src.retrieval.similarity
 ```
 
-### 3. 检索评估
+### 5. 检索评估
 
 ```bash
 # BGE 单方法评估：使用默认评估集，输出报告 JSON
@@ -166,7 +245,7 @@ python -m src.retrieval.run_evaluation
 python -m src.retrieval.compare_retrieval
 ```
 
-### 4. RAG 问答
+### 6. RAG 问答（实验入口）
 
 ```bash
 python experiments/run_rag_api.py \
@@ -200,34 +279,28 @@ python experiments/run_rag_api.py \
 
 程序输出最终回答、证据来源（文档、页码、文本块）、引用检查结果、忠实度评估（可关闭）与运行信息（状态、模型、Token 用量、耗时）。
 
-### 5. 以代码方式调用
+## 统一配置
 
-```python
-import json
-from pathlib import Path
+`src/config.py` 集中管理项目核心默认参数（A4）。四组冻结配置，导出全局单例 `DEFAULT_CONFIG`：
 
-from src.retrieval.embedding import load_embedding_model
-from src.retrieval.retriever import UnifiedRetriever
-from src.rag.rag_pipeline import RAGPipeline
+| 分组 | 字段（默认值） |
+|---|---|
+| `embedding` | `model_name="BAAI/bge-small-zh-v1.5"`、`device="cpu"`、`batch_size=8`、`normalize_embeddings=True` |
+| `chunking` | `chunk_size=500`、`overlap=80` |
+| `retrieval` | `method="hybrid_rrf"`、`top_k=5`、`candidate_k=20`、`rrf_k=60`、`bm25_k1=1.5`、`bm25_b=0.75`、`query_instruction="为这个句子生成表示以用于检索相关文章："` |
+| `context` | `max_chars=4000`、`max_chunks=5`、`min_overlap=30` |
 
+- 各模块在 import 时读取配置作为函数签名默认值，历史公开常量（`MODEL_NAME`、`DEVICE`、`BATCH_SIZE`、`DEFAULT_K1`、`DEFAULT_B`、`DEFAULT_RRF_K`、`DEFAULT_CANDIDATE_K`、`DEFAULT_MAX_CHARS` 等）全部保留并指向同一配置，旧导入方式继续有效。
+- 配置对象为冻结 dataclass（赋值抛 `FrozenInstanceError`），不可被意外修改；显式传入的函数参数仍然优先于默认配置。
+- 修改默认值只需改 `src/config.py` 一处；`src/config.py` 仅依赖标准库，无循环依赖。
 
-def load_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+## 文档重复检测与幂等导入
 
-
-chunks = load_json("data/processed/operating_systems_sample_chunks.json")
-embeddings = load_json("data/processed/operating_systems_sample_chunks_embeddings.json")
-
-retriever = UnifiedRetriever(chunks, embeddings, load_embedding_model())
-pipeline = RAGPipeline(retriever)
-
-prepared = pipeline.prepare("操作系统有哪些主要功能？")
-for evidence in prepared["context_result"]["evidences"]:
-    print(evidence["evidence_id"], evidence["document_filename"], evidence["page_number"])
-```
-
-- `prepare()` 只执行检索、证据组织与 Prompt 构建，不调用 LLM，便于单独调试检索环节。
-- `ask()` 在 `prepare()` 基础上调用 LLM 生成回答；无可用证据时直接返回固定提示，不调用模型。
+- 每份 PDF 导入时记录文件二进制内容的 SHA-256（Manifest 与 SQLite 均保存）。
+- `DocumentManager.import_pdf()` 在解析前先按 SHA-256 查询：内容相同（哪怕文件名不同）直接返回 `status="skipped"`、`duplicate_of=已有 document_id`，不重复解析、清洗、分块、Embedding、落盘与登记。
+- SQLite 登记使用 `register_document_if_new()`（`BEGIN IMMEDIATE` 原子「检查+插入」），并发导入同一文件时最多产生一次登记，冗余临时产物自动清理。
+- 批量导入自动跳过库内重复与批内重复文件（`skipped_count` 统计）；全部文件均重复时不加载 Embedding 模型。
+- 注意：去重基于文件字节内容，非文本语义相似度——显示内容相同但字节不同的 PDF 不会被判为重复。
 
 ## 检索评估
 
@@ -312,7 +385,7 @@ python experiments/run_faithfulness_negative.py
 pytest tests/
 ```
 
-测试覆盖文档解析、文本清理、分块、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估与 RAG 主流程。
+测试覆盖文档解析、文本清理、分块、文档管理（登记、去重、幂等导入）、批量导入、多文档检索、统一配置、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估与 RAG 主流程。
 
 ## 路线图
 
@@ -322,9 +395,10 @@ pytest tests/
 | 二、Embedding 与语义检索 | BGE 向量化、余弦相似度、Top-K 检索 | 已完成 |
 | 三、检索评估与算法对比 | 人工标注评估集、BM25/BGE/混合对比、多指标报告 | 已完成 |
 | 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成、引用验证与忠实度评估 | 已完成 |
-| 五、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
-| 六、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
-| 七、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |
+| 五、NLP 后端工程化（A1～A5） | 多文档检索、批量导入、SHA-256 去重与幂等导入、统一配置、文档同步 | 已完成 |
+| 六、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
+| 七、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
+| 八、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |
 
 ## 开发约定
 
