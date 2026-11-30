@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "multimodal-ai-assistant"
+version = "0.1.0"
+description = "Multimodal AI Assistant with document ingestion, retrieval and RAG capabilities"
+readme = "README.md"
+requires-python = ">=3.11"
+
+dependencies = [
+    "PyMuPDF",
+    "pdfplumber",
+    "numpy",
+    "sentence-transformers",
+    "jieba",
+    "openai",
+    "python-dotenv",
+]
+
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "src",
+    "src.*",
+    "experiments",
+    "experiments.*",
+]
+namespaces = true
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
