@@ -58,9 +58,9 @@ tags:
 
 ## 模块常量
 
-- `MODEL_NAME = "BAAI/bge-small-zh-v1.5"`、`DEVICE = "cpu"`、`BATCH_SIZE = 8`。
+- `MODEL_NAME` / `DEVICE` / `BATCH_SIZE`：取自统一配置 `DEFAULT_CONFIG.embedding`（"BAAI/bge-small-zh-v1.5" / "cpu" / 8）；`normalize_embeddings` 同样来自统一配置（当前为 True）。
 
 ## 依赖与调用
 
-- 依赖：sentence-transformers、torch、numpy。
-- 被 `similarity.py`、`hybrid.py`、`run_evaluation.py`、`compare_retrieval.py`、两个实验入口 import（主要用 `load_embedding_model` 和 DEVICE）。
+- 依赖：[[20_核心文件节点/file__src__config]]（默认值）、sentence-transformers、torch、numpy。
+- 被 `similarity.py`、`hybrid.py`、`run_evaluation.py`、`compare_retrieval.py`、`document_ingestion.py`、`batch_ingestion.py`、`document_manager.py`、两个实验入口 import（主要用 `load_embedding_model` 和常量）。

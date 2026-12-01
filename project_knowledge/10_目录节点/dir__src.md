@@ -13,7 +13,7 @@ tags:
 
 ## 目录职责
 
-项目主要源代码目录，包含文档处理、检索和 RAG 三个核心子模块。
+项目主要源代码目录，包含五个核心子包（document_parser、document_store、pipelines、retrieval、rag）与统一配置模块 config.py。
 
 ## 上级目录
 
@@ -22,9 +22,11 @@ tags:
 ## 重要子目录
 
 - [[10_目录节点/dir__src__document_parser]]
+- [[10_目录节点/dir__src__document_store]]
+- [[10_目录节点/dir__src__pipelines]]
 - [[10_目录节点/dir__src__retrieval]]
 - [[10_目录节点/dir__src__rag]]
 
 ## 说明
 
-`src` 是项目主干代码入口。`document_parser` 负责把 PDF 转换为可检索文本块，`retrieval` 负责检索和评估，`rag` 负责基于检索证据生成回答。
+`src` 是项目主干代码入口，现已通过 `pyproject.toml` 安装为常规包（`src/__init__.py`）。`config.py` 集中管理默认配置；`document_parser` 把 PDF 转换为可检索文本块；`document_store` 负责文件存储与 SQLite 登记；`pipelines` 编排单文档与批量导入；`retrieval` 负责检索、多文档检索和评估；`rag` 负责基于检索证据生成回答与质量评估。

@@ -7,7 +7,7 @@
 - 所有函数签名均摘自真实源码，未做任何改动。
 - 源码中无法确认的信息会标注为「源码中未明确说明」。
 - 运行命令根据源码中的实际导入结构给出：含 `from src.` 绝对导入的文件需在项目根目录以 `python -m` 方式运行，不能直接用脚本方式执行。
-- 第 1～21 节覆盖项目早期模块；第 22～30 节为 A1～A4 阶段新增模块（统一配置 `config.py`、文档存储与登记 `document_store/`、导入流水线 `pipelines/`、多文档检索器 `multi_document_retriever.py`）；第 31 节为 A5 收尾补齐的回答相关性评估模块（`answer_relevance_evaluator.py`）。
+- 第 1～21 节覆盖文档处理、检索与 RAG 早期模块；第 22～31 节为后续新增与补齐模块（统一配置 `config.py`、文档存储与登记 `document_store/`、导入流水线 `pipelines/`、多文档检索器 `multi_document_retriever.py`、回答相关性评估 `answer_relevance_evaluator.py`）；第 32～33 节为包初始化文件（`src/__init__.py`、`src/rag/__init__.py`）。全部 33 章覆盖 `src/` 下每一个 Python 文件。
 
 ---
 
@@ -38,8 +38,10 @@
   - [20. rag_pipeline.py](#file-20)
   - [21. faithfulness_evaluator.py](#file-21)
   - [31. answer_relevance_evaluator.py（补充章节，位于文档末尾）](#file-31)
+  - [33. __init__.py（rag 包，补充章节，位于文档末尾）](#file-33)
 - **src/（根目录）**
   - [22. config.py](#file-22)
+  - [32. __init__.py（src 包根，补充章节，位于文档末尾）](#file-32)
 - **src/document_store/**
   - [23. __init__.py（document_store 包）](#file-23)
   - [24. document_registry.py](#file-24)
@@ -6029,4 +6031,87 @@ def evaluate_answer_relevance(
 
 ---
 
+<a id="file-32"></a>
+
+## 32. __init__.py（src 包根）
+
+### 1. 文件基本信息
+
+**文件路径：**
+
+`src/__init__.py`
+
+**文件职责：**
+
+声明 `src` 顶层包（A6 由 PEP 420 命名空间包转为常规包）。仅包含一行包文档字符串（`"""多模态 AI 助手项目的 Python 包根目录。"""`），不包含任何可执行代码、不导入其他模块、不做公共接口重导出。
+
+**依赖模块：**
+
+无。
+
+**模块级常量：**
+
+无。
+
+**关联模块：**
+
+`src` 包经 `pyproject.toml` 的 `[tool.setuptools.packages.find]`（`where=["."]`，include `src`、`src.*`、`experiments`、`experiments.*`）随项目安装；本项目全部 `from src.xxx import ...` 绝对导入依赖本包声明。第 1～31 节均为其子包或子模块。
+
+### 2. 文件运行说明
+
+**运行命令：**
+
+无。本文件未定义 `main()` 与 `if __name__ == "__main__"` 入口，不能独立运行。
+
+**输入 / 执行功能 / 输出：**
+
+均无。本文件主要通过 `import src` 被其他模块导入使用。
+
+### 3. 函数与类接口
+
+本文件未定义任何函数或类。
+
+---
+
+<a id="file-33"></a>
+
+## 33. __init__.py（rag 包）
+
+### 1. 文件基本信息
+
+**文件路径：**
+
+`src/rag/__init__.py`
+
+**文件职责：**
+
+声明 `src.rag` 包（A6 由隐式命名空间包转为常规包，与同层 document_parser、document_store、pipelines、retrieval 保持一致）。仅包含一行包文档字符串（`"""检索增强生成（RAG）相关模块。"""`），不包含任何可执行代码、不导入其他模块、不做公共接口重导出。
+
+**依赖模块：**
+
+无。
+
+**模块级常量：**
+
+无。
+
+**关联模块：**
+
+第 16～21 节与第 31 节均为 `src.rag` 包内模块；`rag_pipeline`、两个评估器等经 `src.rag.xxx` 包路径互相导入，本文件是包存在的标识。
+
+### 2. 文件运行说明
+
+**运行命令：**
+
+无。本文件未定义 `main()` 与 `if __name__ == "__main__"` 入口，不能独立运行。
+
+**输入 / 执行功能 / 输出：**
+
+均无。本文件主要通过 `import src.rag` 被其他模块导入使用。
+
+### 3. 函数与类接口
+
+本文件未定义任何函数或类。
+
+---
 

@@ -31,7 +31,7 @@ tags:
 ## 内容规则
 
 - 每篇笔记只保留一个一级标题。
-- YAML 属性仅保留 `type`、`node_id`、`source_path`、`tags`。
+- YAML 属性仅保留 `type`、`node_id`、`source_path`、`graph_level`、`tags`；其中 `graph_level` 是正式属性（取值 0～3：0 总览/主干、1 根目录一级目录、2 二级目录与代表性测试、3 核心源码文件），`tags` 必须包含 `project-map` 和与 graph_level 一致的 `graph-level-N` 标签。
 - 使用中文说明，代码文件名、目录名和技术名称保留英文。
 - 不复制源代码，不展开大型数据文件和自动生成文件。
 

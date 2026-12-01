@@ -57,9 +57,9 @@ tags:
 
 ## 模块常量
 
-- `QUERY_INSTRUCTION`：BGE 短查询指令前缀。
+- `QUERY_INSTRUCTION`：BGE 短查询指令前缀，取自统一配置 `DEFAULT_CONFIG.retrieval.query_instruction`；`search_chunks` 的 top_k 默认值来自统一配置（5）。
 
 ## 依赖与调用
 
-- 依赖：[[20_核心文件节点/file__src__retrieval__embedding]]。
+- 依赖：[[20_核心文件节点/file__src__config]]、[[20_核心文件节点/file__src__retrieval__embedding]]。
 - 被 `hybrid.py`（dense_search_chunks）、`run_evaluation.py`、`compare_retrieval.py` 调用；经 `retriever.py` 供 RAGPipeline 使用。

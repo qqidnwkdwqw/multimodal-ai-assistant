@@ -1,6 +1,6 @@
 # Multimodal AI Assistant
 
-面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答与回答忠实度评估，已形成一条可复现、可评估的完整链路。图像、跨模态等能力属于后续规划阶段。
+面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答与回答质量评估（引用校验、Faithfulness、Answer Relevance），已形成一条可复现、可评估的完整链路，并具备统一配置、可编辑安装与 494 项 pytest 测试。**下一阶段为 Web 前后端工程化**；OCR、CV、多模态融合、Agent 等属于后续规划方向，尚未实现。
 
 ## 核心能力
 
@@ -12,6 +12,7 @@
 | 多文档检索 | `MultiDocumentRetriever` 汇总已登记文档，支持 `document_ids` 限定检索范围、跨文档 BGE/BM25/Hybrid 检索与检索索引缓存 |
 | 多路检索 | BM25 关键词检索、BGE 语义检索、RRF 混合检索，由 `UnifiedRetriever` 提供统一调用接口 |
 | 统一配置 | `src/config.py` 集中管理模型、分块、检索、上下文四组默认参数（冻结 dataclass），各模块公开常量与函数默认值统一从配置读取，显式传参仍然优先 |
+| 包管理与安装 | `pyproject.toml` 声明依赖与包发现（src + experiments），支持 `pip install -e ".[dev]"`；项目目录外也可导入 `src` 与 `experiments` |
 | 检索评估 | 基于人工标注的三级相关性评估集，计算 Recall@K、MRR、nDCG@K，支持分类统计、失败分析与多方法对比报告 |
 | RAG 问答 | 证据去重与上下文组织、强制引用约束的 Prompt、OpenAI 兼容协议调用 LLM，回答附带 `[E1]` 形式证据引用，自动校验引用合法性 |
 | 回答质量评估 | 独立 LLM 评判回答中的事实陈述是否被证据支持，计算 Faithfulness 分数，并通过负向测试验证评估可靠性；另有独立的回答相关性评估（Answer Relevance，0～4 评分归一化到 0～1） |
@@ -56,9 +57,13 @@ flowchart TD
 conda env create -f environment.yml
 conda activate multimodal-ai-assistant
 
-# retrieval / rag 模块的额外依赖（torch、numpy 随 sentence-transformers 安装）
-pip install sentence-transformers jieba openai python-dotenv
+# 以可编辑方式安装项目与全部依赖（依赖声明以 pyproject.toml 为准）
+pip install -e ".[dev]"
 ```
+
+- 依赖声明统一以 `pyproject.toml` 为准（`requires-python >= 3.11`；runtime 依赖 7 项，dev 依赖 pytest）。
+- 检索与向量化默认以 CPU 运行（`src/config.py` 的 `embedding.device = "cpu"`）；首次运行自动下载 BGE 模型（BAAI/bge-small-zh-v1.5），之后使用本地缓存。
+- 运行测试：`pytest -q` 或 `python -m pytest -q`（两种入口等价，共 494 项）。
 
 主要依赖：
 
@@ -95,28 +100,35 @@ OPENAI_EVALUATOR_REASONING_EFFORT=
 ```
 multimodal-ai-assistant/
 ├── configs/                      # 配置目录
-├── data/
-│   ├── raw/                      # 原始 PDF（内容不入库）
+├── data/                         # 内容均不入库（仅评估集例外）
+│   ├── raw/                      # 原始 PDF 归档（<document_id>_原名.pdf）
 │   ├── processed/
-│   │   ├── documents/            # 统一导入流水线产物（<document_id>/ 五种 JSON，内容不入库）
-│   │   └── ...                   # 解析、清理、分块、向量化的中间数据（内容不入库）
+│   │   ├── documents/            # 统一导入产物（<document_id>/ 五种 JSON）
+│   │   └── 历史样本 JSON         # 解析/分块/向量化中间数据（仅本地）
 │   └── evaluation/               # 人工标注的检索评估集
-├── docs/                         # 项目规划与接口文档
+├── docs/
+│   └── API_REFERENCE.md          # 完整 Python API 接口文档（33 章）
+├── project_knowledge/            # Obsidian 结构化知识图谱（总览/主干/目录节点/文件节点/规范）
 ├── experiments/
-│   ├── run_rag_api.py               # 真实 LLM 的 RAG 问答实验入口（含忠实度评估）
+│   ├── run_rag_api.py               # 真实 LLM 的 RAG 问答实验入口（含双评估）
+│   ├── run_rag_batch.py             # 批量 RAG 对比实验（断点续跑、多方法×多查询）
 │   └── run_faithfulness_negative.py # 忠实度负向测试：验证评估模型识别无依据陈述
-├── outputs/
-│   └── evaluation/               # 检索评估实验报告
+├── outputs/                      # 实验报告（内容不入库，本地生成）
 ├── src/
+│   ├── __init__.py               # src 包根（常规包声明）
 │   ├── config.py                 # 统一配置：模型、分块、检索、上下文默认参数
 │   ├── document_parser/          # 文档解析：PDF 解析、文本清理、分块、流水线编排
 │   ├── document_store/           # 文档管理：文件存储、SQLite 登记、统一管理接口
 │   ├── pipelines/                # 导入流水线：单文档导入、批量导入
 │   ├── retrieval/                # 检索：Embedding、BM25、混合检索、多文档检索、评估与对比实验
-│   └── rag/                      # RAG：上下文构建、Prompt、引用验证、LLM 客户端、主流程、忠实度评估
-├── tests/                        # pytest 单元测试
+│   ├── rag/                      # RAG：上下文构建、Prompt、引用验证、LLM 客户端、主流程、双评估器
+├── tests/                        # 27 个 pytest 测试文件（494 项测试）
+├── test_parser.py                # 根目录调试脚本（非正式测试）
+├── README.md
+├── pyproject.toml                # 构建与依赖声明（pip install -e ".[dev]"）
+├── environment.yml               # Conda 环境定义（python=3.11）
 ├── .env.example                  # 环境变量示例
-└── environment.yml               # Conda 环境定义
+└── .gitignore
 ```
 
 各模块职责：
@@ -245,6 +257,8 @@ python -m src.retrieval.run_evaluation
 python -m src.retrieval.compare_retrieval
 ```
 
+> 数据准备说明：以上命令依赖本地样本数据 `data/processed/operating_systems_sample*.json` 与 `data/evaluation/operating_systems_retrieval_eval.json`，这些文件**未随仓库提供**。新克隆仓库需自备 PDF，先用第 3、4 节的命令生成解析/分块/向量化 JSON（或改用统一导入接口 `manager.import_pdf()`），再运行评估；评估集可自行按 `data/evaluation/` 下格式标注。
+
 ### 6. RAG 问答（实验入口）
 
 ```bash
@@ -278,6 +292,27 @@ python experiments/run_rag_api.py \
 默认在生成回答后执行忠实度评估，需要 `.env` 中配置 `OPENAI_API_KEY` 与 `OPENAI_EVALUATOR_MODEL`；只做问答可添加 `--skip-faithfulness`。
 
 程序输出最终回答、证据来源（文档、页码、文本块）、引用检查结果、忠实度评估（可关闭）与运行信息（状态、模型、Token 用量、耗时）。
+
+### 7. 批量 RAG 实验
+
+```bash
+python -m experiments.run_rag_batch \
+  --chunks data/processed/operating_systems_sample_chunks.json \
+  --embeddings data/processed/operating_systems_sample_chunks_embeddings.json \
+  --evaluation data/evaluation/operating_systems_retrieval_eval.json \
+  --methods bm25 bge hybrid_rrf \
+  --output outputs/rag_batch_comparison.json
+```
+
+对多个检索方法 × 全部评估查询执行 RAG 问答与双评估（Faithfulness + Answer Relevance），支持断点续跑（检查点文件）与失败重试，输出汇总报告。同样依赖本地样本数据，需先按第 5 节说明准备。
+
+### 8. 单元测试
+
+```bash
+pytest -q          # 或 python -m pytest -q，两种入口等价
+```
+
+共 494 项测试，覆盖文档处理、文档管理（登记/去重/幂等）、批量导入、多文档检索、统一配置、BM25/Hybrid/检索器、评估指标、上下文构建、Prompt、引用验证、LLM 客户端、两个评估器与 RAG 主流程。
 
 ## 统一配置
 
@@ -320,7 +355,9 @@ python experiments/run_rag_api.py \
 
 ### 当前实验结果
 
-操作系统评估集上三种方法的对比（`outputs/evaluation/retrieval_comparison_report.json`）：
+> 数据来源说明：以下数字为历史实验的实测记录，出自本地报告 `outputs/evaluation/retrieval_comparison_report.json`——该文件与样本数据均**未随仓库提供**，以下数字不代表新克隆仓库开箱可复现；复现需先按第 5 节准备数据并运行 `compare_retrieval`。
+
+操作系统评估集上三种方法的对比（本地历史报告）：
 
 | 方法 | Recall@5 | MRR | nDCG@5 |
 |---|---|---|---|
@@ -382,10 +419,10 @@ python experiments/run_faithfulness_negative.py
 ## 测试
 
 ```bash
-pytest tests/
+pytest -q          # 或 python -m pytest -q，两种入口等价
 ```
 
-测试覆盖文档解析、文本清理、分块、文档管理（登记、去重、幂等导入）、批量导入、多文档检索、统一配置、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估与 RAG 主流程。
+共 494 项测试，覆盖文档解析、文本清理、分块、文档管理（登记、去重、幂等导入）、批量导入、多文档检索、统一配置、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估、回答相关性评估与 RAG 主流程。
 
 ## 路线图
 
@@ -394,11 +431,12 @@ pytest tests/
 | 一、文档处理与工程基础 | PDF 解析、文本清理、分块、JSON 数据传递、单元测试 | 已完成 |
 | 二、Embedding 与语义检索 | BGE 向量化、余弦相似度、Top-K 检索 | 已完成 |
 | 三、检索评估与算法对比 | 人工标注评估集、BM25/BGE/混合对比、多指标报告 | 已完成 |
-| 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成、引用验证与忠实度评估 | 已完成 |
-| 五、NLP 后端工程化（A1～A5） | 多文档检索、批量导入、SHA-256 去重与幂等导入、统一配置、文档同步 | 已完成 |
-| 六、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
-| 七、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
-| 八、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |
+| 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成、引用验证与回答质量评估 | 已完成 |
+| 五、NLP 后端工程化（A1～A6） | 多文档检索、批量导入、SHA-256 去重与幂等导入、统一配置、文档同步、包结构与可编辑安装 | 已完成 |
+| 六、Web 前后端工程化 | 后端服务接口、前端页面、前后端联调 | 下一阶段 |
+| 七、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
+| 八、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
+| 九、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |
 
 ## 开发约定
 

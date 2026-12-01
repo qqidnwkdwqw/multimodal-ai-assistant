@@ -29,14 +29,14 @@ tags:
 
 - **类常量**：`SUPPORTED_METHODS = ("bge", "bm25", "hybrid_rrf")`。
 
-#### `__init__(chunk_result, embedded_result=None, model=None, k1=1.5, b=0.75)`
+#### `__init__(chunk_result, embedded_result=None, model=None, k1=DEFAULT_CONFIG.retrieval.bm25_k1, b=DEFAULT_CONFIG.retrieval.bm25_b)`
 
 - **作用**：构建一次 BM25 索引供后续复用；如提供向量数据则校验语料一致性。BM25 可独立使用；BGE / Hybrid 需模型和向量数据。
 - **参数**：
   - `chunk_result`（dict）：文本分块数据（必需）。
   - `embedded_result`（dict 或 None）：带向量的文本块数据。
   - `model`（Any 或 None）：已加载的 BGE 模型。
-  - `k1` / `b`（float）：BM25 参数。
+  - `k1` / `b`（float）：BM25 参数，默认 1.5 / 0.75（来自统一配置）。
 - **异常**：有模型无向量数据、语料不一致时抛 ValueError。
 
 #### `_require_bge()`
@@ -51,7 +51,7 @@ tags:
   - `method`（str）：检索方法名。
 - **返回**：list[dict]，统一格式结果。
 
-#### `search(query, method="hybrid_rrf", top_k=5, candidate_k=20, rrf_k=60)`
+#### `search(query, method="hybrid_rrf", top_k=5, candidate_k=20, rrf_k=60)`（默认值来自统一配置）
 
 - **作用**：按指定方法执行检索——bge 直接语义检索；bm25 用初始化时缓存的索引；hybrid_rrf 分别取候选后 RRF 融合。
 - **参数**：
@@ -64,5 +64,5 @@ tags:
 
 ## 依赖与调用
 
-- 依赖：[[20_核心文件节点/file__src__retrieval__bm25]]、[[20_核心文件节点/file__src__retrieval__similarity]]、[[20_核心文件节点/file__src__retrieval__hybrid]]。
+- 依赖：[[20_核心文件节点/file__src__config]]、[[20_核心文件节点/file__src__retrieval__bm25]]、[[20_核心文件节点/file__src__retrieval__similarity]]、[[20_核心文件节点/file__src__retrieval__hybrid]]。
 - 被 [[20_核心文件节点/file__src__rag__rag_pipeline]]、两个实验入口（run_rag_api / run_rag_batch）调用——是 RAG 与检索模块之间的统一接口。

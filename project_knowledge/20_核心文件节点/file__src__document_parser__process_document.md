@@ -43,7 +43,7 @@ tags:
 
 ### `process_document()`
 
-- **作用**：主流程——读取 `INPUT_PATH` 的解析结果，按文件名从 `HEADER_CONFIGS` 取页眉配置，执行 `clean_document()` 保存清理结果，再执行 `chunk_document(chunk_size=500, overlap=80)` 保存分块结果。
+- **作用**：主流程——读取 `INPUT_PATH` 的解析结果，按文件名从 `HEADER_CONFIGS` 取页眉配置，执行 `clean_document()` 保存清理结果，再执行 `chunk_document(chunk_size=500, overlap=80)`（值来自统一配置 `DEFAULT_CONFIG.chunking`）保存分块结果。
 - **参数**：无（路径由模块常量指定）。
 - **返回**：None，控制台输出两个输出文件路径与分块数量。
 
@@ -55,5 +55,5 @@ tags:
 
 ## 依赖与调用
 
-- 依赖：[[20_核心文件节点/file__src__document_parser__text_cleaner]]、[[20_核心文件节点/file__src__document_parser__text_chunker]]。
+- 依赖：[[20_核心文件节点/file__src__config]]、[[20_核心文件节点/file__src__document_parser__text_cleaner]]、[[20_核心文件节点/file__src__document_parser__text_chunker]]。
 - 当前路径写死为操作系统样本数据，换文档时需修改常量或改造为参数化入口。

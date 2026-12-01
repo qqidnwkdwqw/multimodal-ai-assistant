@@ -62,9 +62,9 @@ tags:
 
 ## 模块常量
 
-- `DEFAULT_RRF_K = 60`、`DEFAULT_CANDIDATE_K = 20`。
+- `DEFAULT_RRF_K` / `DEFAULT_CANDIDATE_K`：取自统一配置 `DEFAULT_CONFIG.retrieval`（60 / 20）；`top_k` 默认值同样来自统一配置（5）。
 
 ## 依赖与调用
 
-- 依赖：[[20_核心文件节点/file__src__retrieval__similarity]]、[[20_核心文件节点/file__src__retrieval__bm25]]、[[20_核心文件节点/file__src__retrieval__embedding]]。
-- 被 `retriever.py`、`compare_retrieval.py` 调用。
+- 依赖：[[20_核心文件节点/file__src__config]]、[[20_核心文件节点/file__src__retrieval__similarity]]、[[20_核心文件节点/file__src__retrieval__bm25]]、[[20_核心文件节点/file__src__retrieval__embedding]]。
+- 被 `retriever.py`、`compare_retrieval.py` 调用；`rag_pipeline.py` 导入其 DEFAULT_CANDIDATE_K / DEFAULT_RRF_K 常量。
