@@ -1,6 +1,6 @@
 # Multimodal AI Assistant
 
-面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答与回答质量评估（引用校验、Faithfulness、Answer Relevance），已形成一条可复现、可评估的完整链路，并具备统一配置、可编辑安装与 494 项 pytest 测试。**下一阶段为 Web 前后端工程化**；OCR、CV、多模态融合、Agent 等属于后续规划方向，尚未实现。
+面向学习与科研场景的多模态 AI 助手项目。当前阶段聚焦**复杂文档中的可靠证据检索与引用**：从 PDF 解析、文本分块、多路检索（BM25 / BGE / 混合）、检索评估，到带证据引用的 RAG 问答与回答质量评估（引用校验、Faithfulness、Answer Relevance），已形成一条可复现、可评估的完整链路，并具备统一配置、可编辑安装与 544 项 pytest 测试。**Web 前后端平台已落地**（FastAPI 适配层 + React 前端 + 统一任务观测），支持文档导入、检索问答、实验评估与运行观测的图形化操作；OCR、CV、多模态融合、Agent 等属于后续规划方向，尚未实现。
 
 ## 核心能力
 
@@ -17,6 +17,7 @@
 | RAG 问答 | 证据去重与上下文组织、强制引用约束的 Prompt、OpenAI 兼容协议调用 LLM，回答附带 `[E1]` 形式证据引用，自动校验引用合法性 |
 | 回答质量评估 | 独立 LLM 评判回答中的事实陈述是否被证据支持，计算 Faithfulness 分数，并通过负向测试验证评估可靠性；另有独立的回答相关性评估（Answer Relevance，0～4 评分归一化到 0～1） |
 | 自动化测试 | pytest 单元测试覆盖文档解析、文档管理、批量导入与去重、检索、评估、RAG 与回答质量评估各模块 |
+| Web 平台 | FastAPI Web API 层（REST + SSE + 线程池任务 + SQLite 观测）与 React 前端（5 个一级页面、AI 工作台 4 功能区、统一运行观测中心），详见下文「Web 平台」 |
 
 ## 系统流程
 
@@ -63,7 +64,7 @@ pip install -e ".[dev]"
 
 - 依赖声明统一以 `pyproject.toml` 为准（`requires-python >= 3.11`；runtime 依赖 7 项，dev 依赖 pytest）。
 - 检索与向量化默认以 CPU 运行（`src/config.py` 的 `embedding.device = "cpu"`）；首次运行自动下载 BGE 模型（BAAI/bge-small-zh-v1.5），之后使用本地缓存。
-- 运行测试：`pytest -q` 或 `python -m pytest -q`（两种入口等价，共 494 项）。
+- 运行测试：`pytest -q` 或 `python -m pytest -q`（两种入口等价，共 544 项，含 Web API 测试）。
 
 主要依赖：
 
@@ -122,10 +123,12 @@ multimodal-ai-assistant/
 │   ├── pipelines/                # 导入流水线：单文档导入、批量导入
 │   ├── retrieval/                # 检索：Embedding、BM25、混合检索、多文档检索、评估与对比实验
 │   ├── rag/                      # RAG：上下文构建、Prompt、引用验证、LLM 客户端、主流程、双评估器
-├── tests/                        # 27 个 pytest 测试文件（494 项测试）
+│   └── web_api/                  # Web API 适配层：routers / schemas / services / observability / middleware
+├── web/                          # 前端 React 项目（TypeScript + Vite + Tailwind v4 + shadcn/ui）
+├── tests/                        # pytest 单元测试（27 个文件，494 项 + Web API 测试）
 ├── test_parser.py                # 根目录调试脚本（非正式测试）
 ├── README.md
-├── pyproject.toml                # 构建与依赖声明（pip install -e ".[dev]"）
+├── pyproject.toml                # 构建与依赖声明（pip install -e ".[dev,web]"）
 ├── environment.yml               # Conda 环境定义（python=3.11）
 ├── .env.example                  # 环境变量示例
 └── .gitignore
@@ -160,6 +163,12 @@ multimodal-ai-assistant/
 | | `citation_validator.py` | 校验回答中的证据引用编号（如 `[E1]`）是否合法 |
 | | `faithfulness_evaluator.py` | LLM 评判回答的事实陈述是否被证据支持，计算 Faithfulness 分数 |
 | | `answer_relevance_evaluator.py` | LLM 评判回答与用户问题的相关性：0～4 原始评分归一化到 0～1，含评分理由与覆盖/遗漏/无关内容分析 |
+| `src/web_api/` | `app.py` | FastAPI 应用工厂：路由装配、中间件、统一异常处理与前端静态托管 |
+| | `config.py` | Web 配置（WEB_* 环境变量：监听地址、访问令牌、上传限制、目录白名单） |
+| | `services/job_manager.py` | 任务生命周期、阶段事件持久化与 SSE 实时推送（含幂等提交与重启恢复） |
+| | `services/executor.py` | 进程内线程池执行器（AI 池与 I/O 池；不具备分布式能力，如实声明） |
+| | `observability/store.py` | SQLite（WAL）观测存储：jobs / traces / stage_events 三表 |
+| | `routers/` | system / documents / search / rag / evaluations / jobs 六组 REST 接口 |
 
 ## 快速开始
 
@@ -314,6 +323,77 @@ pytest -q          # 或 python -m pytest -q，两种入口等价
 
 共 494 项测试，覆盖文档处理、文档管理（登记/去重/幂等）、批量导入、多文档检索、统一配置、BM25/Hybrid/检索器、评估指标、上下文构建、Prompt、引用验证、LLM 客户端、两个评估器与 RAG 主流程。
 
+Web 平台测试：
+
+```bash
+pytest -q                          # 原有 494 项 + Web API 测试（应用启动、任务生命周期、SSE、上传安全、文档/检索/RAG/实验接口、局域网认证）
+cd web && npm run typecheck        # 前端 TypeScript 类型检查
+cd web && npm test                 # 前端组件测试（Vitest + Testing Library）
+cd web && npm run build            # 生产构建（tsc + vite build）
+```
+
+Web API 测试全部使用 Mock 模型与 Mock LLM 客户端，不调用真实收费 API，不下载大型模型。
+
+## Web 平台
+
+Web 平台由三层组成：**AI 核心层**（原 src 模块，零改动复用）、**Web API 层**（`src/web_api/`，FastAPI 适配）与**前端层**（`web/`，React 19 + TypeScript + Vite + Tailwind v4 + shadcn/ui）。
+
+```
+前端（web/）── REST /api/v1/* + SSE ──▶ Web API（src/web_api/）── 公开接口复用 ──▶ AI 核心（src/）
+```
+
+核心能力：
+
+- **AI 工作台**：文档与知识库（拖拽上传/批量导入/重复检测/详情与分块浏览）、检索与问答（三方法选择、文档范围、证据面板、引用跳转、Faithfulness/Answer Relevance 双评估、会话历史）、实验与评估（数据集管理、检索评估、方法对比、RAG 批量实验、指标图表与报告导出）、结果中心（统一聚合历史结果）。
+- **运行观测中心**：所有任务统一建模为 Job / Trace / Stage Event，SQLite 持久化；SSE 实时推送（支持 Last-Event-ID 断线重连与历史补发）；阶段时间线展示真实耗时、输入输出摘要、指标与中间产物。
+- **模块架构页**：基于注册表的三层架构交互图（React Flow），新增模块登记即可扩展。
+
+### 安装与启动（本地开发）
+
+```bash
+# 后端依赖（Web 可选组）与前端依赖
+pip install -e ".[dev,web]"
+cd web && npm install && cd ..
+
+# 终端 1：后端（默认 127.0.0.1:8000）
+python -m uvicorn src.web_api.app:app --reload --port 8000
+
+# 终端 2：前端开发服务器（默认 5173，/api 自动代理到 8000）
+cd web && npm run dev
+```
+
+访问 `http://127.0.0.1:5173`。首次使用需在 `.env` 中配置 LLM 密钥（见上文 API Key 配置）；只做文档导入与检索无需密钥。
+
+### 局域网部署
+
+```bash
+cd web && npm run build && cd ..
+set WEB_HOST=0.0.0.0
+set WEB_ACCESS_TOKEN=<自定令牌>          # 局域网模式必须配置
+python -m uvicorn src.web_api.app:app --host 0.0.0.0 --port 8000
+```
+
+构建产物由 FastAPI 静态托管，浏览器访问 `http://<局域网IP>:8000`；首次打开后在「系统设置」页填入与 `WEB_ACCESS_TOKEN` 一致的访问令牌（令牌经请求头传递，不进入 URL）。默认仅允许同源访问，跨域需显式配置 `WEB_CORS_ORIGINS`。
+
+### Web 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `WEB_HOST` | `127.0.0.1` | 监听地址；局域网模式设为 `0.0.0.0` |
+| `WEB_PORT` | `8000` | 服务端口 |
+| `WEB_ACCESS_TOKEN` | 空（不校验） | 访问令牌；配置后除健康状态外全部接口需携带 |
+| `WEB_CORS_ORIGINS` | 空（仅同源） | 逗号分隔的跨域来源白名单 |
+| `WEB_MAX_UPLOAD_MB` | `100` | 单文件大小上限 |
+| `WEB_MAX_UPLOAD_FILES` | `50` | 单次批量上传数量上限 |
+| `WEB_MAX_PDF_PAGES` | `2000` | 单文件页数上限 |
+| `WEB_AI_WORKERS` | `2` | AI 任务线程池规模 |
+| `WEB_ALLOWED_IMPORT_DIRS` | 空（禁止） | 服务器端目录导入白名单（分号分隔） |
+| `WEB_REGISTRY_PATH` | 默认路径 | 文档注册库路径（缺省用 DocumentManager 默认值） |
+
+安全说明：AI 阻塞操作全部在线程池执行，不阻塞事件循环；上传文件经大小/数量/页数/真实 PDF 内容校验，暂存于 UUID 目录并在任务结束后清理；产物读取仅允许登记引用且防路径越界；API Key 永不通过接口返回；任务执行器为进程内线程池，服务重启后未完成任务会如实标记 `interrupted`（不具备分布式恢复能力）。
+
+
+
 ## 统一配置
 
 `src/config.py` 集中管理项目核心默认参数（A4）。四组冻结配置，导出全局单例 `DEFAULT_CONFIG`：
@@ -422,7 +502,7 @@ python experiments/run_faithfulness_negative.py
 pytest -q          # 或 python -m pytest -q，两种入口等价
 ```
 
-共 494 项测试，覆盖文档解析、文本清理、分块、文档管理（登记、去重、幂等导入）、批量导入、多文档检索、统一配置、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估、回答相关性评估与 RAG 主流程。
+共 544 项测试，覆盖文档解析、文本清理、分块、文档管理（登记、去重、幂等导入）、批量导入、多文档检索、统一配置、BM25、混合检索、评估指标、上下文构建、Prompt 构建、引用验证、LLM 客户端、忠实度评估、回答相关性评估、RAG 主流程，以及 Web API（任务生命周期、SSE、上传安全、局域网认证等）。
 
 ## 路线图
 
@@ -433,7 +513,7 @@ pytest -q          # 或 python -m pytest -q，两种入口等价
 | 三、检索评估与算法对比 | 人工标注评估集、BM25/BGE/混合对比、多指标报告 | 已完成 |
 | 四、RAG 与可靠问答 | 证据组织、引用约束 Prompt、LLM 回答生成、引用验证与回答质量评估 | 已完成 |
 | 五、NLP 后端工程化（A1～A6） | 多文档检索、批量导入、SHA-256 去重与幂等导入、统一配置、文档同步、包结构与可编辑安装 | 已完成 |
-| 六、Web 前后端工程化 | 后端服务接口、前端页面、前后端联调 | 下一阶段 |
+| 六、Web 前后端工程化（W1～W8） | FastAPI Web API 层（REST/SSE/线程池任务/SQLite 观测）、React 前端平台（AI 工作台 + 运行观测中心）、局域网部署与访问认证 | 已完成 |
 | 七、复杂文档理解增强 | 版面分析、OCR、表格与公式识别 | 规划中 |
 | 八、计算机视觉与多模态扩展 | 图像理解、跨模态检索、多模态 RAG | 规划中 |
 | 九、Agent 与高级研究 | 工具调用、自动化工作流、个性化推荐 | 规划中 |

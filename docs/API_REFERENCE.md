@@ -1,13 +1,13 @@
 # 项目 API 接口说明文档
 
-本文档依据当前 `src/` 目录下的实际源码整理，用于后续开发、模块修改和功能扩展时查阅。文档覆盖 `src/` 下全部 Python 文件，记录每个文件的职责、运行方式、函数接口（含 `main()` 与私有辅助函数）、输入输出数据结构及模块间关联。
+本文档依据当前 `src/` 目录下的实际源码整理，用于后续开发、模块修改和功能扩展时查阅。文档覆盖 `src/` 下全部 Python 文件（含 Web API 层 `src/web_api/`），记录每个文件的职责、运行方式、函数接口（含 `main()` 与私有辅助函数）、输入输出数据结构及模块间关联。
 
 说明：
 
 - 所有函数签名均摘自真实源码，未做任何改动。
 - 源码中无法确认的信息会标注为「源码中未明确说明」。
 - 运行命令根据源码中的实际导入结构给出：含 `from src.` 绝对导入的文件需在项目根目录以 `python -m` 方式运行，不能直接用脚本方式执行。
-- 第 1～21 节覆盖文档处理、检索与 RAG 早期模块；第 22～31 节为后续新增与补齐模块（统一配置 `config.py`、文档存储与登记 `document_store/`、导入流水线 `pipelines/`、多文档检索器 `multi_document_retriever.py`、回答相关性评估 `answer_relevance_evaluator.py`）；第 32～33 节为包初始化文件（`src/__init__.py`、`src/rag/__init__.py`）。全部 33 章覆盖 `src/` 下每一个 Python 文件。
+- 第 1～21 节覆盖文档处理、检索与 RAG 早期模块；第 22～31 节为后续新增与补齐模块（统一配置 `config.py`、文档存储与登记 `document_store/`、导入流水线 `pipelines/`、多文档检索器 `multi_document_retriever.py`、回答相关性评估 `answer_relevance_evaluator.py`）；第 32～33 节为包初始化文件（`src/__init__.py`、`src/rag/__init__.py`）；第 34～54 节为 Web API 层 `src/web_api/`（Web 前后端平台新增，W1～W8）。
 
 ---
 
@@ -53,6 +53,32 @@
   - [29. batch_ingestion.py](#file-29)
 - **src/retrieval/**
   - [30. multi_document_retriever.py](#file-30)
+
+---
+
+
+- **src/web_api/**（Web API 层，第 34～54 节）
+  - [34. __init__.py（web_api 包）](#file-34)
+  - [35. config.py](#file-35)
+  - [36. app.py（应用工厂）](#file-36)
+  - [37. middleware.py](#file-37)
+  - [38. errors.py](#file-38)
+  - [39. dependencies.py（AppResources）](#file-39)
+  - [40. module_metadata.py（模块注册表）](#file-40)
+  - [41. observability/store.py（观测存储）](#file-41)
+  - [42. observability/models.py 与 stages.py](#file-42)
+  - [43. observability/import_observer.py](#file-43)
+  - [44. services/executor.py](#file-44)
+  - [45. services/job_manager.py](#file-45)
+  - [46. services/upload_handler.py](#file-46)
+  - [47. services/document_service.py](#file-47)
+  - [48. services/search_service.py](#file-48)
+  - [49. services/rag_service.py](#file-49)
+  - [50. services/session_store.py](#file-50)
+  - [51. services/evaluation_service.py](#file-51)
+  - [52. routers/（system / documents / search / rag / evaluations / jobs）](#file-52)
+  - [53. schemas/（请求与响应 Schema）](#file-53)
+  - [54. schemas/jobs.py（任务观测 Schema）](#file-54)
 
 ---
 
@@ -6112,6 +6138,286 @@ def evaluate_answer_relevance(
 ### 3. 函数与类接口
 
 本文件未定义任何函数或类。
+
+---
+
+
+---
+
+# Web API 层（src/web_api/）
+
+> 以下第 34～54 节为 Web 前后端平台（W1～W8）新增的 FastAPI 适配层。依赖方向：`web_api -> src 核心模块`，AI 核心永不反向依赖本包。运行方式均为「导入使用」，除说明外无独立 `main()` 入口；Web 服务统一入口为 `src/web_api/app.py` 的 `create_app()`（通过 `python -m uvicorn src.web_api.app:app` 启动）。
+
+---
+
+<a id="file-34"></a>
+
+## 34. __init__.py（web_api 包）
+
+**文件职责：** 声明 `web_api` 包，仅含包文档字符串（依赖方向说明）。
+
+**依赖模块：** 无。
+
+---
+
+<a id="file-35"></a>
+
+## 35. config.py
+
+**文件职责：** Web 服务统一配置。`WebConfig` 冻结 dataclass 从 `WEB_*` 环境变量读取：监听地址（host/port）、访问令牌（access_token）、跨域白名单（cors_origins）、上传限制（max_upload_mb / max_upload_files / max_pdf_pages）、AI 线程池规模（ai_workers）、目录导入白名单（allowed_import_dirs）与各类数据路径（observability_db / job_artifact_root / upload_root / registry_path / frontend_dist）。提供 `lan_mode` 与 `auth_enabled` 两个派生属性。
+
+**函数接口：**
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `load_web_config` | `() -> WebConfig` | 从环境变量构建配置，缺失或非法值回退默认 |
+| `_parse_int_env` | `(name, default) -> int`（私有） | 整数环境变量解析 |
+| `_parse_path_env` | `(name) -> Path \| None`（私有） | 路径环境变量解析 |
+
+---
+
+<a id="file-36"></a>
+
+## 36. app.py（应用工厂）
+
+**文件职责：** FastAPI 应用装配。`create_app()` 创建观测存储（启动时把遗留 queued/running 任务标记 interrupted）、线程池执行器、任务管理器与各业务服务；装配 CORSMiddleware / AccessTokenMiddleware / RequestContextMiddleware；注册 ApiError、HTTPException、RequestValidationError 与未处理异常的统一处理器（错误包络 `{error, request_id}`）；以 `/api/v1` 前缀挂载 6 组路由；前端构建产物存在时经 `SPAStaticFiles` 静态托管（未知路径回退 index.html）。
+
+**函数/类接口：**
+
+| 名称 | 签名 | 说明 |
+|---|---|---|
+| `create_app` | `(config: WebConfig \| None = None, resources: AppResources \| None = None) -> FastAPI` | 应用工厂；config 缺省读环境变量，resources 可注入（测试用） |
+| `SPAStaticFiles` | 类（继承 `StaticFiles`） | 404 时回退 `index.html` 的静态托管 |
+
+**运行命令：** `python -m uvicorn src.web_api.app:app --reload --port 8000`（本地）；局域网见 README。
+
+---
+
+<a id="file-37"></a>
+
+## 37. middleware.py
+
+**文件职责：** 请求上下文与访问控制。`RequestContextMiddleware` 为每个请求生成 request_id 并写入响应头 `X-Request-Id`；`AccessTokenMiddleware` 校验 `Authorization: Bearer` 或 `X-Access-Token`（常量时间比较），豁免 `GET /api/v1/system/status` 与 OPTIONS 预检。
+
+**函数接口：**
+
+| 函数/类 | 签名 | 说明 |
+|---|---|---|
+| `RequestContextMiddleware` | 类（BaseHTTPMiddleware） | 请求 ID 生成与响应头注入 |
+| `AccessTokenMiddleware` | `(app, access_token: str \| None) -> 类` | 访问令牌校验；未配置时直通 |
+| `build_error_payload` | `(status_code, code, message, request_id, detail=None) -> dict` | 统一错误包络 |
+| `_extract_token` / `_tokens_equal` | （私有） | 令牌提取与常量时间比较 |
+
+---
+
+<a id="file-38"></a>
+
+## 38. errors.py
+
+**文件职责：** 统一业务错误模型 `ApiError`（status_code / code / message / detail），由异常处理器转为错误包络。提供构造器：`bad_request`(400)、`unauthorized`(401)、`forbidden`(403)、`not_found`(404)、`conflict`(409)、`unsupported`(501)。
+
+---
+
+<a id="file-39"></a>
+
+## 39. dependencies.py（AppResources）
+
+**文件职责：** 应用级共享资源容器。DocumentManager、Embedding 模型与 MultiDocumentRetriever 全部延迟加载并缓存（RLock 保护初始化/刷新/查询之间的竞争）；`search_with_lock()` 带锁执行检索；`status()` 返回资源加载状态。
+
+**类与方法接口：**
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `__init__` | `(config, document_manager=None)` | 可注入 DocumentManager（测试用） |
+| `get_document_manager` | `() -> DocumentManager` | 延迟创建共享实例 |
+| `get_embedding_model` | `() -> SentenceTransformer` | 延迟加载 Embedding 模型（仅一次） |
+| `get_retriever` | `() -> MultiDocumentRetriever` | 延迟创建检索器（首次创建时刷新注册表） |
+| `refresh_retriever` | `() -> dict \| None` | 增量刷新文档缓存；检索器未创建时返回 None |
+| `search_with_lock` | `(**kwargs) -> list[dict]` | 带锁执行统一检索 |
+| `status` | `() -> dict` | 模型/检索器加载状态与文档计数 |
+
+---
+
+<a id="file-40"></a>
+
+## 40. module_metadata.py（模块注册表）
+
+**文件职责：** 模块架构图的统一元数据源。`NODES` 登记三层（frontend / web_api / ai_core）模块的名称、职责、关键接口与依赖；`build_module_graph()` 生成节点+依赖边数据。新增 AI 能力（CV / OCR / Agent）时在此登记即可扩展架构图。
+
+**函数接口：** `build_module_graph() -> dict`（返回 `{layers, nodes, edges}`）。
+
+---
+
+<a id="file-41"></a>
+
+## 41. observability/store.py（观测存储）
+
+**文件职责：** SQLite（WAL）持久化 jobs / traces / stage_events 三张表。每次操作独立连接；任务字段更新走白名单（`_UPDATABLE_JOB_FIELDS`）；JSON 字段自动序列化；`mark_interrupted()` 在服务启动时把遗留 queued/running 任务如实标记 interrupted。
+
+**类与方法接口（ObservabilityStore）：**
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `create_job` | `(job_id, task_type, input_summary=None, client_request_id=None) -> dict` | 创建 queued 任务；幂等键建立唯一索引 |
+| `get_job` / `find_job_by_request_id` | `(job_id) -> dict \| None` / `(task_type, client_request_id) -> dict \| None` | 按 ID / 幂等键查询 |
+| `update_job` | `(job_id, **fields) -> None` | 白名单字段更新（JSON 字段自动序列化） |
+| `list_jobs` / `count_jobs` | `(task_type=None, status=None, from_iso=None, to_iso=None, q=None, offset=0, limit=20) -> list / int` | 条件分页查询与计数 |
+| `append_artifact_ref` | `(job_id, artifact_ref) -> None` | 追加产物引用 |
+| `mark_interrupted` | `() -> int` | 重启恢复：标记遗留任务并返回数量 |
+| `create_trace` / `finish_trace` / `get_trace` / `list_traces` | — | 执行链路生命周期 |
+| `insert_event` | `(record) -> dict` | 持久化阶段事件（返回带全局 sequence） |
+| `list_events` | `(job_id, after_sequence=0, limit=None) -> list` | 按 sequence 查询（历史补发/分页） |
+| `get_event_by_sequence` | `(job_id, sequence) -> dict \| None` | 单条事件查询 |
+
+---
+
+<a id="file-42"></a>
+
+## 42. observability/models.py 与 stages.py
+
+**models.py 职责：** 观测数据模型约定。任务状态（`JOB_STATUSES` / `TERMINAL_STATUSES`）、事件类型（`EVENT_TYPES`）、任务类型常量（`TASK_TYPE_*`）、`SCHEMA_VERSION`、`now_utc_iso()` 与 `validate_event()`（校验事件字典；允许未知 stage_name；未知 event_type 规范化为 progress）。
+
+**stages.py 职责：** 任务阶段注册表（`STAGE_REGISTRY`：各任务类型的阶段中文名与说明）与任务类型标签（`TASK_TYPE_LABELS`）。注册表只是展示辅助信息，观测系统允许未知 task_type 与未知 stage_name。
+
+**函数接口：** `get_stage_label(task_type, stage_name) -> str | None`、`get_task_type_label(task_type) -> str | None`。
+
+---
+
+<a id="file-43"></a>
+
+## 43. observability/import_observer.py
+
+**文件职责：** 导入观测辅助。`build_import_artifact_summary(document_manager, document_id)` 读取已登记文档的 5 种产物，汇总 parse（页数/字符数）、clean（清洗前后字符）、chunk（块数/设置/长度分布）、embed（模型/维度/批大小）、archive（归档与摘要）阶段统计；产物缺失时对应键为 None。不对事件时间做任何事后伪造。
+
+---
+
+<a id="file-44"></a>
+
+## 44. services/executor.py
+
+**文件职责：** 进程内线程池执行器（TaskExecutor）：`ai_pool`（默认 2 工作线程，承载 CPU 向量化/模型推理，避免 GIL 竞争）与 `io_pool`（轻量操作）。**适用范围如实声明**：不具备分布式任务能力，服务重启后遗留任务由观测层标记 interrupted；未来可替换为 Redis / Celery 等队列。
+
+**方法接口：** `submit_ai(fn, *args, **kwargs) -> Future`、`submit_io(...)`、`stats() -> dict`（各池规模与待处理数）、`shutdown()`。
+
+---
+
+<a id="file-45"></a>
+
+## 45. services/job_manager.py
+
+**文件职责：** 任务生命周期管理。`JobManager.submit()` 创建任务并在线程池执行（支持 `client_request_id` 幂等提交）；工作线程内维护 queued→running→completed/failed 状态与真实耗时；`emit()` 校验并持久化阶段事件（started 记录起始时间，completed/failed/skipped 计算真实耗时），随后经 `loop.call_soon_threadsafe` 推送给 SSE 订阅者；提供订阅/退订接口与 `JobRunContext`（任务函数通过 `ctx.emit()` / `ctx.save_json_artifact()` 上报事件与保存产物，不感知 Web 层细节）。`cancel_requested()` 恒为 False（协作式取消未实现，如实返回）。
+
+**类与方法接口：**
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `JobManager.submit` | `(task_type, run_fn, input_summary=None, client_request_id=None) -> str` | 创建并提交任务；幂等键重复提交复用已有任务 |
+| `JobManager.emit` | `(job_id, trace_id, event) -> dict` | 事件校验、真实计时、持久化与推送 |
+| `subscribe` / `unsubscribe` | `(job_id) -> asyncio.Queue` / `(job_id, queue)` | SSE 订阅管理 |
+| `JobRunContext.emit` / `save_json_artifact` / `cancel_requested` | — | 任务执行上下文接口 |
+
+---
+
+<a id="file-46"></a>
+
+## 46. services/upload_handler.py
+
+**文件职责：** 上传处理。`UploadHandler.save_upload()` 分块写入（1MB 缓冲）并检查大小上限（413）；文件名清理（去路径成分/长度限制）；`validate_pdf_pages()` 用 pymupdf 校验真实 PDF 内容与页数上限；`create_staging_dir()` 用 UUID 命名暂存目录；`cleanup_staging_dir()` 任务结束后清理。
+
+**函数接口：** `sanitize_filename(name) -> str`、`UploadHandler(...)`（类，见上）。
+
+---
+
+<a id="file-47"></a>
+
+## 47. services/document_service.py
+
+**文件职责：** 文档业务服务（复用 DocumentManager，不重写算法）。`run_import_single()` / `run_import_batch()` 在工作线程中执行导入任务（event_callback 接入观测），完成后刷新检索器缓存；`run_sync_registry()` 执行注册库同步；另有 `check_duplicate` / `list_documents` / `get_document` / `list_chunks`（分页）/ `get_artifact_summary`（不下发全文与向量）/ `delete_document` 等查询接口。导入完成后用 `import_observer` 生成产物摘要放入 result_summary。
+
+---
+
+<a id="file-48"></a>
+
+## 48. services/search_service.py
+
+**文件职责：** 检索业务服务。`validate_document_ids()` 在提交任务前同步校验文档范围（缺失返回 400）；`run_search()` 在工作线程中调用 `AppResources.search_with_lock()`（candidate_k/rrf_k 缺省时使用统一配置默认值），记录 retrieval 阶段事件与耗时，KeyError/ValueError 映射为明确错误。
+
+---
+
+<a id="file-49"></a>
+
+## 49. services/rag_service.py
+
+**文件职责：** RAG 问答业务服务。`build_generation_client()`（DeepSeek，缺密钥返回 503）与 `build_evaluator_client()`（OpenAI 兼容评估模型，环境不完整返回 None）；`run_rag_ask()` 复用 RAGPipeline 执行检索→生成→引用校验，可选双评估（评估模型未配置时如实记录 skipped），完整结果存入任务产物 `rag_result.json`，带 session_id 时自动追加会话消息；`run_rag_evaluate()` 对已生成回答补做评估并把结果写回源任务产物；知识库为空时不调用模型，返回固定提示。
+
+---
+
+<a id="file-50"></a>
+
+## 50. services/session_store.py
+
+**文件职责：** 会话存储（SQLite，与观测库同文件不同表）。`rag_sessions` / `rag_messages` 两表；提供 `create_session` / `list_sessions`（含消息计数分页）/ `get_session`（含消息）/ `update_title` / `append_message` / `delete_session`。
+
+---
+
+<a id="file-51"></a>
+
+## 51. services/evaluation_service.py
+
+**文件职责：** 实验与评估业务服务。数据集管理（结构校验 `_validate_dataset_structure` 与 run_evaluation 规则一致；Web 上传集记录于 `web_datasets` 表，本地集禁止覆盖/删除）；`run_retrieval_eval()` / `run_retrieval_compare()` 分别复用 `run_evaluation()` / `run_comparison()`；`run_rag_batch_eval()` 复用 `experiments.run_rag_batch.execute_batch_experiment()`（输出/断点写入任务产物目录，支持断点续跑）；报告列表汇总本地 `outputs/evaluation` 与任务生成的报告，`get_report()` 提供摘要视图、逐题分页与下载导出。语料文件路径严格限制在 `data/processed` 目录内，数据集路径限制在 `data/evaluation` 目录内。
+
+---
+
+<a id="file-52"></a>
+
+## 52. routers/（system / documents / search / rag / evaluations / jobs）
+
+**文件职责：** 六组 REST 路由（统一前缀 `/api/v1`）：
+
+| 路由文件 | 接口 | 说明 |
+|---|---|---|
+| system.py | `GET /system/status`、`GET /system/config`、`GET /modules/architecture` | 运行状态（健康状态豁免认证）、冻结配置与密钥布尔状态、模块注册表 |
+| documents.py | `POST /documents`（202）、`POST /documents/batch`（202）、`POST /documents/check-duplicate`、`POST /documents/import-directory`（202，白名单外 403）、`GET /documents`、`GET /documents/{document_id}`、`GET /documents/{document_id}/chunks`、`GET /documents/{document_id}/artifacts/{artifact_name}/summary`、`DELETE /documents/{document_id}`、`POST /documents/sync-registry`（202） | 文档上传导入（幂等键请求头 Idempotency-Key）、查重、分页浏览、产物摘要与删除 |
+| search.py | `POST /search` | 同步返回统一检索结果（线程池执行+轮询等待），同时记录观测任务 |
+| rag.py | `POST /rag/ask`（202）、`POST /rag/jobs/{job_id}/evaluate`（202）、`GET/POST /rag/sessions`、`GET/DELETE /rag/sessions/{session_id}` | RAG 问答任务、补评估与会话管理 |
+| evaluations.py | `GET/POST/DELETE /evaluations/datasets[/{name}]`、`POST /evaluations/retrieval/run`（202）、`POST /evaluations/retrieval/compare`（202）、`POST /evaluations/rag/batch`（202）、`GET /evaluations/reports[/{report_id:path}]` | 数据集管理、实验运行与报告浏览/导出 |
+| jobs.py | `GET /jobs`、`GET /jobs/{job_id}`、`GET /jobs/{job_id}/events?after=`、`GET /jobs/{job_id}/stream`（SSE）、`GET /jobs/{job_id}/artifacts/{ref_id}`、`POST /jobs/{job_id}/cancel`（501 如实未支持） | 任务列表/详情/事件补发/实时流/产物/取消 |
+
+SSE 协议：`event: stage_event`（`id: <sequence>`，data 为 `{"type":"stage_event","event":{...}}`）与 `job_closed` 帧；15 秒心跳；断线后用 `after` 参数或 REST 事件接口补发；订阅后二次补读+sequence 去重保证不漏不重。
+
+---
+
+<a id="file-53"></a>
+
+## 53. schemas/（请求与响应 Schema）
+
+**文件职责：** Pydantic v2 请求/响应模型（前后端契约单一来源）。`common.py`（StrictModel 宽松请求基类、ErrorEnvelope、PageMeta）、`system.py`（状态/配置/模块图）、`documents.py`（导入请求、文档/分块/产物摘要/删除响应）、`search.py`（SearchRequest / SearchResultItem / RagAskRequest / 评估与会话模型）、`evaluations.py`（数据集、实验运行请求、报告模型）、`jobs.py`（任务/事件/产物响应模型）。请求模型默认忽略未知字段；所有接口统一错误包络。
+
+---
+
+<a id="file-54"></a>
+
+## 54. schemas/jobs.py（任务观测 Schema）
+
+**文件职责：** 任务观测响应模型（补充第 53 节细节）。`JobSummary`（job_id/task_type/status/时间/耗时/输入输出摘要/错误/链路数）、`JobDetailResponse`（含 traces 与 artifact_refs）、`StageEventItem`（sequence/stage/事件类型/状态/时间/耗时/输出摘要/错误）、`JobListResponse`、`EventListResponse`、`ArtifactReadResponse`、`CancelJobResponse`。前端 TypeScript 类型（`web/src/api/types.ts`）与本组模型一一对应。
+
+---
+
+# AI 核心可选事件回调扩展（W 系列兼容性扩展）
+
+为接入统一运行观测，以下 AI 核心接口新增**可选** `event_callback` 参数（默认 None，行为与旧版本完全一致；回调接收通用事件字典 `{stage, event_type, message, data, stage_instance_id}`，不引用任何 Web 对象）：
+
+| 文件 | 接口 | 事件 |
+|---|---|---|
+| `src/pipelines/document_ingestion.py` | `ingest_pdf(..., event_callback=None)` | validate / parse / clean / chunk / embed / archive 阶段 |
+| `src/document_store/document_manager.py` | `import_pdf(..., event_callback=None)`、`import_directory(..., event_callback=None)` | 追加 duplicate_check / register 阶段 |
+| `src/pipelines/batch_ingestion.py` | `ingest_pdf_directory(..., event_callback=None)` | scan 与逐文件 file_import（携带 stage_instance_id） |
+| `src/retrieval/retriever.py` | `UnifiedRetriever.search(..., document_ids=None, event_callback=None)` | dense_retrieval / bm25_retrieval / rrf_fusion 候选级事件；新增 `supports_event_callback` 属性；单语料检索器收到 document_ids 时明确报错 |
+| `src/retrieval/multi_document_retriever.py` | `search(..., event_callback=None)` | 转发候选级事件 |
+| `src/rag/rag_pipeline.py` | `prepare / ask(..., event_callback=None)` | retrieval / context_building / prompt_building / llm_generation / citation_validation；`RetrieverProtocol` 补声明 `document_ids` 与 `event_callback` |
+| `src/retrieval/run_evaluation.py` | `run_evaluation(..., event_callback=None)` | dataset_validation / query_batch（逐题 progress）/ summarize / report_export |
+| `src/retrieval/compare_retrieval.py` | `run_comparison(..., event_callback=None)` | 同上（按方法 summarize） |
+| `experiments/run_rag_batch.py` | `execute_batch_experiment(config, event_callback=None)` | config_check / runs_progress / summarize / report_export；原 `main()` CLI 行为、输出与断点续跑完全兼容 |
 
 ---
 
