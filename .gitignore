@@ -55,3 +55,7 @@ docs/*
 # Python packaging artifacts（*.egg-info/ 已在文件开头定义）
 /build/
 /dist/
+
+# Web 前端：依赖与构建产物
+web/node_modules/
+web/dist/
