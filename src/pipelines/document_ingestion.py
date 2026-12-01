@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import shutil
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,38 @@ def _save_json(path: Path, data: dict[str, Any]) -> None:
     )
 
 
+def _emit(
+    callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    event_type: str,
+    message: str | None = None,
+    data: dict[str, Any] | None = None,
+    stage_instance_id: str | None = None,
+) -> None:
+    """调用可选事件回调；未提供回调时不产生任何行为。
+
+    事件字典结构（观测约定）：
+        stage：阶段名，如 parse / clean / chunk / embed。
+        event_type：started / progress / completed / failed / skipped。
+        message：可选的人类可读说明。
+        data：可选的阶段摘要数据（保持小体积）。
+        stage_instance_id：批量任务中的实例标识（如文件名）。
+
+    该回调与任何 Web 对象无关，传入普通 Python 函数即可。
+    """
+
+    if callback is None:
+        return
+
+    callback({
+        "stage": stage,
+        "event_type": event_type,
+        "message": message,
+        "data": data,
+        "stage_instance_id": stage_instance_id,
+    })
+
+
 def ingest_pdf(
     pdf_path: str | Path,
     model: Any | None = None,
@@ -78,6 +111,7 @@ def ingest_pdf(
     raw_root: str | Path = DEFAULT_RAW_ROOT,
     processed_root: str | Path = DEFAULT_PROCESSED_ROOT,
     sha256: str | None = None,
+    event_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """导入一份 PDF：解析、清洗、分块、向量化并保存全部产物。
 
@@ -94,6 +128,10 @@ def ingest_pdf(
             避免误删新 PDF 中的正常正文。
         raw_root：原始 PDF 归档目录。
         processed_root：处理产物保存目录。
+        sha256：预计算的文件摘要（可复用上层计算结果）。
+        event_callback：可选事件回调，接收包含 stage、
+            event_type、message、data、stage_instance_id 的字典；
+            默认 None 时行为与旧版本完全一致。
 
     返回：
         包含文档 ID、文件摘要、归档路径、产物路径和
@@ -134,7 +172,28 @@ def ingest_pdf(
 
         sha256_hex = sha256
 
+    # 输入检查与摘要计算完成
+    _emit(
+        event_callback,
+        "validate",
+        "completed",
+        message="输入检查与 SHA-256 计算完成。",
+        data={
+            "filename": source_path.name,
+            "size_bytes": source_path.stat().st_size,
+            "sha256": sha256_hex,
+            "document_id": document_id,
+        },
+    )
+
     # 第一步：解析 PDF
+    _emit(
+        event_callback,
+        "parse",
+        "started",
+        message="开始解析 PDF 文本。",
+    )
+
     parsed_result = parse_pdf(source_path)
 
     # 拒绝没有任何可提取文本的 PDF（空 PDF 或纯扫描件）
@@ -143,18 +202,63 @@ def ingest_pdf(
     ):
         raise ValueError("PDF 不包含任何可提取的文本。")
 
+    _emit(
+        event_callback,
+        "parse",
+        "completed",
+        message="PDF 解析完成。",
+        data={
+            "page_count": len(parsed_result["pages"]),
+            "total_chars": sum(
+                page["char_count"]
+                for page in parsed_result["pages"]
+            ),
+        },
+    )
+
     # 第二步：清理页眉页脚
     # 新流水线默认传入空页眉集合，不误删正文；
     # 需要清理特定页眉时由调用方通过参数传入
     if header_texts is None:
         header_texts = set()
 
+    _emit(
+        event_callback,
+        "clean",
+        "started",
+        message="开始清理页眉页脚与多余空白。",
+    )
+
     cleaned_result = clean_document(
         parsed_result,
         header_texts=header_texts,
     )
 
+    _emit(
+        event_callback,
+        "clean",
+        "completed",
+        message="文本清理完成。",
+        data={
+            "chars_before": sum(
+                page["char_count"]
+                for page in parsed_result["pages"]
+            ),
+            "chars_after": sum(
+                page["char_count"]
+                for page in cleaned_result["pages"]
+            ),
+        },
+    )
+
     # 第三步：使用本次导入的文档 ID 分块
+    _emit(
+        event_callback,
+        "chunk",
+        "started",
+        message="开始文本分块。",
+    )
+
     chunk_result = chunk_document(
         cleaned_result,
         chunk_size=chunk_size,
@@ -166,8 +270,27 @@ def ingest_pdf(
     if chunk_result["chunk_count"] == 0:
         raise ValueError("PDF 清洗分块后没有可用文本。")
 
+    _emit(
+        event_callback,
+        "chunk",
+        "completed",
+        message="文本分块完成。",
+        data={
+            "chunk_count": chunk_result["chunk_count"],
+            "chunk_size": chunk_size,
+            "overlap": overlap,
+        },
+    )
+
     # 第四步：向量化文本块
     # 支持复用外部已加载的模型，避免每次导入都重新加载 BGE
+    _emit(
+        event_callback,
+        "embed",
+        "started",
+        message="开始文本块向量化。",
+    )
+
     if model is None:
         model = load_embedding_model(
             model_name=model_name,
@@ -181,7 +304,31 @@ def ingest_pdf(
         batch_size=batch_size,
     )
 
+    _emit(
+        event_callback,
+        "embed",
+        "completed",
+        message="向量化完成。",
+        data={
+            "model_name": embedding_result["embedding_info"][
+                "model_name"
+            ],
+            "embedding_dimension": embedding_result[
+                "embedding_info"
+            ]["embedding_dimension"],
+            "batch_size": batch_size,
+            "chunk_count": embedding_result["chunk_count"],
+        },
+    )
+
     # 第五步：保存原始文件和全部处理产物
+    _emit(
+        event_callback,
+        "archive",
+        "started",
+        message="开始归档原始文件与处理产物。",
+    )
+
     raw_dir.mkdir(parents=True, exist_ok=True)
 
     stored_name = f"{document_id}_{source_path.name}"
@@ -232,6 +379,18 @@ def ingest_pdf(
 
     # 清单最后写入，前面步骤全部成功后才有成功标记
     _save_json(artifact_paths["manifest.json"], manifest)
+
+    _emit(
+        event_callback,
+        "archive",
+        "completed",
+        message="归档完成，Manifest 已写入。",
+        data={
+            "document_id": document_id,
+            "stored_filename": stored_name,
+            "artifact_count": len(artifact_paths),
+        },
+    )
 
     return {
         "status": "completed",

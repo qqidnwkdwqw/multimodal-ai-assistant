@@ -8,6 +8,7 @@ import json
 import os
 import time
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
@@ -961,8 +962,236 @@ def build_report(
     }
 
 
+def _emit(
+    callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    event_type: str,
+    message: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """调用可选事件回调；未提供回调时不产生任何行为。"""
+
+    if callback is None:
+        return
+
+    callback({
+        "stage": stage,
+        "event_type": event_type,
+        "message": message,
+        "data": data,
+        "stage_instance_id": None,
+    })
+
+
+def execute_batch_experiment(
+    config: dict[str, Any],
+    event_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """程序化执行批量 RAG 对比实验（main() 的库化入口）。
+
+    参数：
+        config：实验配置字典，字段与命令行参数一一对应：
+            chunks / embeddings / evaluation / methods / top_k /
+            candidate_k / rrf_k / max_context_chars /
+            max_context_chunks / llm_model / base_url / max_tokens /
+            api_key / evaluator_model / evaluator_api_key /
+            evaluator_reasoning_effort / evaluator_max_completion_tokens /
+            skip_faithfulness / skip_answer_relevance / limit /
+            output / checkpoint / resume / retry_errors /
+            overwrite_checkpoint / evaluator_api_key_env / api_key_env
+        event_callback：可选事件回调，接收 config_check /
+            runs_progress / summarize / report_export 阶段事件；
+            默认 None 时行为与命令行入口完全一致。
+
+    返回：
+        生成的最终对比报告字典。
+    """
+
+    args = argparse.Namespace(**config)
+
+    validate_args(args)
+
+    if (
+        args.evaluator_reasoning_effort is not None
+        and args.evaluator_reasoning_effort
+        not in EVALUATOR_REASONING_EFFORT_CHOICES
+    ):
+        raise ValueError(
+            "评估模型推理强度不受支持："
+            f"{args.evaluator_reasoning_effort}。"
+        )
+
+    dataset, queries = load_evaluation_queries(args.evaluation)
+
+    if args.limit is not None:
+        queries = queries[:args.limit]
+
+    expected_runs = len(queries) * len(args.methods)
+
+    _emit(
+        event_callback,
+        "config_check",
+        "completed",
+        message="实验配置校验通过。",
+        data={
+            "methods": list(args.methods),
+            "query_count": len(queries),
+            "expected_runs": expected_runs,
+            "llm_model": args.llm_model,
+            "faithfulness_enabled": not args.skip_faithfulness,
+            "answer_relevance_enabled": (
+                not args.skip_answer_relevance
+            ),
+        },
+    )
+
+    experiment_config = build_experiment_config(
+        args=args,
+        evaluator_model=args.evaluator_model,
+        queries=queries,
+        dataset=dataset
+    )
+
+    output_path = Path(args.output)
+    checkpoint_path = Path(args.checkpoint)
+
+    if output_path.resolve() == checkpoint_path.resolve():
+        raise ValueError("实验报告路径不能与 checkpoint 路径相同。")
+
+    checkpoint = load_or_create_checkpoint(
+        path=checkpoint_path,
+        config=experiment_config,
+        resume=args.resume,
+        overwrite=args.overwrite_checkpoint
+    )
+    # 先保存实验配置，模型初始化或首个 API 请求中断时也能续跑。
+    save_json_atomic(checkpoint_path, checkpoint)
+
+    llm_client = None
+    evaluator_client = None
+
+    # 屏蔽模型加载、逐题处理及第三方库的普通输出。
+    # 运行异常仍会向外抛出，不会被吞掉；异常 traceback 仍可见。
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        # 三种方法共用一个检索器，Embedding 模型和 BM25 索引只初始化一次。
+        retriever = create_retriever(args)
+
+        try:
+            llm_client = LLMClient(
+                model_name=args.llm_model,
+                api_key=args.api_key,
+                base_url=args.base_url
+            )
+
+            evaluation_enabled = not (
+                args.skip_faithfulness and args.skip_answer_relevance
+            )
+
+            if evaluation_enabled:
+                evaluator_client = LLMClient(
+                    model_name=args.evaluator_model,
+                    api_key=args.evaluator_api_key
+                )
+
+            pipeline = RAGPipeline(
+                retriever=retriever,
+                llm_client=llm_client
+            )
+
+            for method in args.methods:
+                for query_item in queries:
+                    run_key = make_run_key(method, query_item["query_id"])
+                    existing = checkpoint["runs"].get(run_key)
+
+                    if (
+                        existing is not None
+                        and existing.get("status") in ("completed", "error")
+                        and not args.retry_errors
+                    ):
+                        continue
+
+                    execute_one_run(
+                        method=method,
+                        query_item=query_item,
+                        pipeline=pipeline,
+                        evaluator_client=evaluator_client,
+                        args=args,
+                        checkpoint=checkpoint,
+                        checkpoint_path=checkpoint_path
+                    )
+
+                    # 每次运行完成后上报一次真实进度。
+                    completed_runs = sum(
+                        record.get("status") in ("completed", "error")
+                        and record.get("method") in args.methods
+                        for record in checkpoint["runs"].values()
+                    )
+
+                    _emit(
+                        event_callback,
+                        "runs_progress",
+                        "progress",
+                        message=(
+                            f"已完成 {completed_runs}/{expected_runs} "
+                            f"（{method} :: {query_item['query_id']}）"
+                        ),
+                        data={
+                            "completed": completed_runs,
+                            "expected": expected_runs,
+                            "method": method,
+                            "query_id": query_item["query_id"],
+                        },
+                    )
+
+        finally:
+            if llm_client is not None:
+                llm_client.close()
+            if evaluator_client is not None:
+                evaluator_client.close()
+
+    _emit(
+        event_callback,
+        "summarize",
+        "started",
+        message="开始汇总实验报告。",
+    )
+
+    report = build_report(
+        checkpoint=checkpoint,
+        queries=queries,
+        methods=args.methods,
+        top_k=args.top_k
+    )
+
+    _emit(
+        event_callback,
+        "summarize",
+        "completed",
+        message="实验报告汇总完成。",
+        data={
+            "experiment_status": report["experiment_info"]["status"],
+        },
+    )
+
+    save_json_atomic(output_path, report)
+
+    _emit(
+        event_callback,
+        "report_export",
+        "completed",
+        message="实验报告已保存。",
+        data={
+            "output_path": str(output_path.resolve()),
+            "checkpoint_path": str(checkpoint_path.resolve()),
+        },
+    )
+
+    return report
+
+
 def main() -> None:
     """执行批量 RAG 实验；逐题结果写入文件，终端只显示保存路径。"""
+
     project_root = Path(__file__).resolve().parents[1]
     load_dotenv(project_root / ".env")
 
@@ -1011,18 +1240,6 @@ def main() -> None:
             f"{evaluator_reasoning_effort}。"
         )
 
-    dataset, queries = load_evaluation_queries(args.evaluation)
-
-    if args.limit is not None:
-        queries = queries[:args.limit]
-
-    config = build_experiment_config(
-        args=args,
-        evaluator_model=evaluator_model,
-        queries=queries,
-        dataset=dataset
-    )
-
     output_path = Path(args.output)
     checkpoint_path = (
         Path(args.checkpoint)
@@ -1032,81 +1249,39 @@ def main() -> None:
         )
     )
 
-    if output_path.resolve() == checkpoint_path.resolve():
-        raise ValueError("实验报告路径不能与 checkpoint 路径相同。")
+    config = {
+        "chunks": args.chunks,
+        "embeddings": args.embeddings,
+        "evaluation": args.evaluation,
+        "methods": args.methods,
+        "top_k": args.top_k,
+        "candidate_k": args.candidate_k,
+        "rrf_k": args.rrf_k,
+        "max_context_chars": args.max_context_chars,
+        "max_context_chunks": args.max_context_chunks,
+        "llm_model": args.llm_model,
+        "base_url": args.base_url,
+        "api_key_env": args.api_key_env,
+        "api_key": api_key,
+        "max_tokens": args.max_tokens,
+        "evaluator_model": evaluator_model,
+        "evaluator_api_key_env": args.evaluator_api_key_env,
+        "evaluator_api_key": evaluator_api_key,
+        "evaluator_reasoning_effort": evaluator_reasoning_effort,
+        "evaluator_max_completion_tokens": (
+            args.evaluator_max_completion_tokens
+        ),
+        "skip_faithfulness": args.skip_faithfulness,
+        "skip_answer_relevance": args.skip_answer_relevance,
+        "limit": args.limit,
+        "output": str(output_path),
+        "checkpoint": str(checkpoint_path),
+        "resume": args.resume,
+        "retry_errors": args.retry_errors,
+        "overwrite_checkpoint": args.overwrite_checkpoint,
+    }
 
-    checkpoint = load_or_create_checkpoint(
-        path=checkpoint_path,
-        config=config,
-        resume=args.resume,
-        overwrite=args.overwrite_checkpoint
-    )
-    # 先保存实验配置，模型初始化或首个 API 请求中断时也能续跑。
-    save_json_atomic(checkpoint_path, checkpoint)
-
-    llm_client = None
-    evaluator_client = None
-
-    # 屏蔽模型加载、逐题处理及第三方库的普通输出。
-    # 运行异常仍会向外抛出，不会被吞掉；异常 traceback 仍可见。
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        # 三种方法共用一个检索器，Embedding 模型和 BM25 索引只初始化一次。
-        retriever = create_retriever(args)
-
-        try:
-            llm_client = LLMClient(
-                model_name=args.llm_model,
-                api_key=api_key,
-                base_url=args.base_url
-            )
-
-            if evaluation_enabled:
-                evaluator_client = LLMClient(
-                    model_name=evaluator_model,
-                    api_key=evaluator_api_key
-                )
-
-            pipeline = RAGPipeline(
-                retriever=retriever,
-                llm_client=llm_client
-            )
-
-            for method in args.methods:
-                for query_item in queries:
-                    run_key = make_run_key(method, query_item["query_id"])
-                    existing = checkpoint["runs"].get(run_key)
-
-                    if (
-                        existing is not None
-                        and existing.get("status") in ("completed", "error")
-                        and not args.retry_errors
-                    ):
-                        continue
-
-                    execute_one_run(
-                        method=method,
-                        query_item=query_item,
-                        pipeline=pipeline,
-                        evaluator_client=evaluator_client,
-                        args=args,
-                        checkpoint=checkpoint,
-                        checkpoint_path=checkpoint_path
-                    )
-
-        finally:
-            if llm_client is not None:
-                llm_client.close()
-            if evaluator_client is not None:
-                evaluator_client.close()
-
-    report = build_report(
-        checkpoint=checkpoint,
-        queries=queries,
-        methods=args.methods,
-        top_k=args.top_k
-    )
-
-    save_json_atomic(output_path, report)
+    execute_batch_experiment(config)
 
     # 按要求，终端不打印逐题回答、评估详情或指标汇总，只显示文件路径。
     print(f"实验报告保存路径：{output_path.resolve()}")

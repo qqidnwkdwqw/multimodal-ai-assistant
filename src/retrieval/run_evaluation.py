@@ -2,6 +2,7 @@
 # 检索评估运行入口：执行批量检索、分类统计和失败案例分析
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,27 @@ from src.retrieval.embedding import (
 )
 from src.retrieval.similarity import search_chunks
 from src.retrieval.evaluation import evaluate_dataset
+
+
+def _emit(
+    callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    event_type: str,
+    message: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """调用可选事件回调；未提供回调时不产生任何行为。"""
+
+    if callback is None:
+        return
+
+    callback({
+        "stage": stage,
+        "event_type": event_type,
+        "message": message,
+        "data": data,
+        "stage_instance_id": None,
+    })
 
 
 def load_json(file_path: str | Path) -> dict[str, Any]:
@@ -313,9 +335,15 @@ def run_evaluation(
     embedding_path: str | Path,
     evaluation_path: str | Path,
     top_k: int = 5,
-    output_path: str | Path | None = None
+    output_path: str | Path | None = None,
+    event_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """执行完整的 BGE 检索评估，并生成实验报告。"""
+    """执行完整的 BGE 检索评估，并生成实验报告。
+
+    event_callback：可选事件回调，接收 dataset_validation /
+        query_batch / summarize / report_export 阶段事件；
+        默认 None 时行为与旧版本完全一致。
+    """
 
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
         raise ValueError("top_k 必须是正整数。")
@@ -325,9 +353,27 @@ def run_evaluation(
     evaluation_data = load_json(evaluation_path)
 
     # 在加载模型之前检查数据，避免无效数据浪费模型加载时间
+    _emit(
+        event_callback,
+        "dataset_validation",
+        "started",
+        message="开始校验评估集与向量数据。",
+    )
+
     validate_evaluation_data(
         embedded_result,
         evaluation_data
+    )
+
+    _emit(
+        event_callback,
+        "dataset_validation",
+        "completed",
+        message="评估集校验通过。",
+        data={
+            "query_count": len(evaluation_data["queries"]),
+            "chunk_count": len(embedded_result["chunks"]),
+        },
     )
 
     evaluation_queries = adapt_evaluation_queries(
@@ -346,7 +392,15 @@ def run_evaluation(
     retrieval_details = {}
 
     # 对每道问题执行一次真实的 BGE 向量检索
-    for item in evaluation_queries:
+    _emit(
+        event_callback,
+        "query_batch",
+        "started",
+        message="开始逐题检索。",
+        data={"total": len(evaluation_queries)},
+    )
+
+    for completed, item in enumerate(evaluation_queries, start=1):
 
         query_id = item["query_id"]
 
@@ -364,12 +418,40 @@ def run_evaluation(
             for result in results
         ]
 
+        _emit(
+            event_callback,
+            "query_batch",
+            "progress",
+            message=f"完成检索：{query_id}（{item['category']}）",
+            data={
+                "completed": completed,
+                "total": len(evaluation_queries),
+                "query_id": query_id,
+                "category": item["category"],
+            },
+        )
+
         print(
             f"完成检索：{query_id} "
             f"({item['category']})"
         )
 
+    _emit(
+        event_callback,
+        "query_batch",
+        "completed",
+        message="逐题检索完成。",
+        data={"completed": len(evaluation_queries)},
+    )
+
     # 调用原有评估模块计算三个指标
+    _emit(
+        event_callback,
+        "summarize",
+        "started",
+        message="开始汇总评估指标。",
+    )
+
     evaluation_report = evaluate_dataset(
         retrieval_results,
         evaluation_queries,
@@ -391,6 +473,22 @@ def run_evaluation(
     )
 
     failure_analysis = analyze_failures(query_details)
+
+    _emit(
+        event_callback,
+        "summarize",
+        "completed",
+        message="指标汇总完成。",
+        data={
+            "recall": evaluation_report["average_metrics"][
+                f"recall@{top_k}"
+            ],
+            "mrr": evaluation_report["average_metrics"]["mrr"],
+            "ndcg": evaluation_report["average_metrics"][
+                f"ndcg@{top_k}"
+            ],
+        },
+    )
 
     # 汇总实验报告，保留后续不同检索算法对比所需的信息
     report = {
@@ -439,6 +537,14 @@ def run_evaluation(
             indent=4
         ),
         encoding="utf-8"
+    )
+
+    _emit(
+        event_callback,
+        "report_export",
+        "completed",
+        message="评估报告已保存。",
+        data={"output_path": str(output_path.resolve())},
     )
 
     # 输出整体评估结果

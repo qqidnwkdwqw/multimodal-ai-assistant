@@ -1,6 +1,7 @@
 
 # 统一检索接口：封装 BGE、BM25 和 RRF 混合检索，提供一致的调用方式
 
+from collections.abc import Callable
 from typing import Any
 
 from src.config import DEFAULT_CONFIG
@@ -15,11 +16,35 @@ from src.retrieval.hybrid import (
 )
 
 
+def _emit(
+    callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    event_type: str,
+    message: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """调用可选事件回调；未提供回调时不产生任何行为。"""
+
+    if callback is None:
+        return
+
+    callback({
+        "stage": stage,
+        "event_type": event_type,
+        "message": message,
+        "data": data,
+        "stage_instance_id": None,
+    })
+
+
 class UnifiedRetriever:
     """统一管理三种检索方法，复用模型和索引。"""
 
     # 对外提供的检索方法名称
     SUPPORTED_METHODS = ("bge", "bm25", "hybrid_rrf")
+
+    # 是否支持通过 search() 的 event_callback 接收候选级阶段事件
+    supports_event_callback = True
 
     def __init__(
         self,
@@ -137,7 +162,9 @@ class UnifiedRetriever:
         method: str = DEFAULT_CONFIG.retrieval.method,
         top_k: int = DEFAULT_CONFIG.retrieval.top_k,
         candidate_k: int = DEFAULT_CONFIG.retrieval.candidate_k,
-        rrf_k: int = DEFAULT_CONFIG.retrieval.rrf_k
+        rrf_k: int = DEFAULT_CONFIG.retrieval.rrf_k,
+        document_ids: list[str] | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """使用指定检索方法查询文本块。
 
@@ -147,6 +174,9 @@ class UnifiedRetriever:
             top_k：最终返回的结果数量。
             candidate_k：Hybrid 中每个检索器的候选数量。
             rrf_k：RRF 平滑参数。
+            event_callback：可选事件回调，接收候选级阶段事件
+                （dense_retrieval / bm25_retrieval / rrf_fusion）；
+                默认 None 时行为与旧版本完全一致。
 
         返回：
             按分数降序排列的统一格式结果列表。
@@ -163,6 +193,13 @@ class UnifiedRetriever:
                 f"可选：{self.SUPPORTED_METHODS}"
             )
 
+        # 单语料检索器不支持文档范围筛选，避免静默忽略。
+        if document_ids is not None:
+            raise ValueError(
+                "UnifiedRetriever 不支持 document_ids 文档范围筛选，"
+                "请使用 MultiDocumentRetriever。"
+            )
+
         # Top-K 必须为正整数
         if (
             isinstance(top_k, bool)
@@ -176,6 +213,14 @@ class UnifiedRetriever:
 
             self._require_bge()
 
+            _emit(
+                event_callback,
+                "dense_retrieval",
+                "started",
+                message="开始 BGE 语义检索。",
+                data={"top_k": top_k},
+            )
+
             results = bge_search_chunks(
                 query=query,
                 embedded_result=self.embedded_result,
@@ -183,13 +228,51 @@ class UnifiedRetriever:
                 top_k=top_k
             )
 
+            _emit(
+                event_callback,
+                "dense_retrieval",
+                "completed",
+                message="BGE 语义检索完成。",
+                data={
+                    "result_count": len(results),
+                    "top_similarity": (
+                        results[0]["similarity"]
+                        if results
+                        else None
+                    ),
+                },
+            )
+
         # BM25：直接使用初始化时建立的索引
         elif method == "bm25":
+
+            _emit(
+                event_callback,
+                "bm25_retrieval",
+                "started",
+                message="开始 BM25 关键词检索。",
+                data={"top_k": top_k},
+            )
 
             results = bm25_search_chunks(
                 query=query,
                 bm25_index=self.bm25_index,
                 top_k=top_k
+            )
+
+            _emit(
+                event_callback,
+                "bm25_retrieval",
+                "completed",
+                message="BM25 关键词检索完成。",
+                data={
+                    "result_count": len(results),
+                    "top_score": (
+                        results[0]["bm25_score"]
+                        if results
+                        else None
+                    ),
+                },
             )
 
         # Hybrid：分别检索候选，再进行 RRF 融合
@@ -216,6 +299,14 @@ class UnifiedRetriever:
                 raise ValueError("rrf_k 必须是正整数。")
 
             # 获取 BGE 语义检索候选
+            _emit(
+                event_callback,
+                "dense_retrieval",
+                "started",
+                message="开始 BGE 语义候选检索。",
+                data={"candidate_k": candidate_k},
+            )
+
             dense_results = bge_search_chunks(
                 query=query,
                 embedded_result=self.embedded_result,
@@ -223,19 +314,59 @@ class UnifiedRetriever:
                 top_k=candidate_k
             )
 
+            _emit(
+                event_callback,
+                "dense_retrieval",
+                "completed",
+                message="BGE 候选检索完成。",
+                data={"candidate_count": len(dense_results)},
+            )
+
             # 获取 BM25 关键词检索候选
+            _emit(
+                event_callback,
+                "bm25_retrieval",
+                "started",
+                message="开始 BM25 关键词候选检索。",
+                data={"candidate_k": candidate_k},
+            )
+
             bm25_results = bm25_search_chunks(
                 query=query,
                 bm25_index=self.bm25_index,
                 top_k=candidate_k
             )
 
+            _emit(
+                event_callback,
+                "bm25_retrieval",
+                "completed",
+                message="BM25 候选检索完成。",
+                data={"candidate_count": len(bm25_results)},
+            )
+
             # 使用 RRF 融合排名，不直接相加原始分数
+            _emit(
+                event_callback,
+                "rrf_fusion",
+                "started",
+                message="开始 RRF 排名融合。",
+                data={"rrf_k": rrf_k, "top_k": top_k},
+            )
+
             results = reciprocal_rank_fusion(
                 dense_results=dense_results,
                 bm25_results=bm25_results,
                 top_k=top_k,
                 rrf_k=rrf_k
+            )
+
+            _emit(
+                event_callback,
+                "rrf_fusion",
+                "completed",
+                message="RRF 融合完成。",
+                data={"result_count": len(results)},
             )
 
         # 三种检索方法返回相同的基础字段

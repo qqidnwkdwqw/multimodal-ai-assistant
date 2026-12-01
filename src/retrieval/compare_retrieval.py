@@ -2,6 +2,7 @@
 # 统一检索评估：比较 BGE、BM25 和 Hybrid 的检索效果
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,27 @@ METHOD_NAMES = ("bge", "bm25", "hybrid_rrf")
 DEFAULT_TOP_K = 5
 DEFAULT_CANDIDATE_K = 20
 DEFAULT_RRF_K = 60
+
+
+def _emit(
+    callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    event_type: str,
+    message: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """调用可选事件回调；未提供回调时不产生任何行为。"""
+
+    if callback is None:
+        return
+
+    callback({
+        "stage": stage,
+        "event_type": event_type,
+        "message": message,
+        "data": data,
+        "stage_instance_id": None,
+    })
 
 
 def build_method_report(
@@ -290,7 +312,8 @@ def run_comparison(
     top_k: int = DEFAULT_TOP_K,
     candidate_k: int = DEFAULT_CANDIDATE_K,
     rrf_k: int = DEFAULT_RRF_K,
-    output_path: str | Path | None = None
+    output_path: str | Path | None = None,
+    event_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """运行三种检索方法，并生成统一实验报告。
 
@@ -328,9 +351,27 @@ def run_comparison(
     evaluation_data = load_json(evaluation_path)
 
     # 检查评估标注和文本块 ID
+    _emit(
+        event_callback,
+        "dataset_validation",
+        "started",
+        message="开始校验评估集与语料数据。",
+    )
+
     validate_evaluation_data(
         embedded_result,
         evaluation_data
+    )
+
+    _emit(
+        event_callback,
+        "dataset_validation",
+        "completed",
+        message="评估集校验通过。",
+        data={
+            "query_count": len(evaluation_data["queries"]),
+            "chunk_count": len(embedded_result["chunks"]),
+        },
     )
 
     # 构建 BM25 索引，只执行一次
@@ -362,6 +403,14 @@ def run_comparison(
     }
 
     # 对同一问题分别执行 BGE 和 BM25，再融合排名
+    _emit(
+        event_callback,
+        "query_batch",
+        "started",
+        message="开始逐题执行三种检索方法。",
+        data={"total": len(evaluation_queries)},
+    )
+
     for index, item in enumerate(evaluation_queries, start=1):
 
         query_id = item["query_id"]
@@ -404,15 +453,43 @@ def run_comparison(
             hybrid_results
         )
 
+        _emit(
+            event_callback,
+            "query_batch",
+            "progress",
+            message=f"完成检索：{query_id}",
+            data={
+                "completed": index,
+                "total": len(evaluation_queries),
+                "query_id": query_id,
+            },
+        )
+
         print(
             f"[{index}/{len(evaluation_queries)}] "
             f"已完成：{query_id}"
         )
 
+    _emit(
+        event_callback,
+        "query_batch",
+        "completed",
+        message="逐题检索完成。",
+        data={"completed": len(evaluation_queries)},
+    )
+
     # 分别生成三种检索方法的评估报告
     method_reports = {}
 
     for method_name in METHOD_NAMES:
+
+        _emit(
+            event_callback,
+            "summarize",
+            "started",
+            message=f"开始汇总 {method_name} 评估指标。",
+            data={"method": method_name},
+        )
 
         method_reports[method_name] = build_method_report(
             method_name=method_name,
@@ -420,6 +497,25 @@ def run_comparison(
             evaluation_queries=evaluation_queries,
             categories=evaluation_data["categories"],
             top_k=top_k
+        )
+
+        _emit(
+            event_callback,
+            "summarize",
+            "completed",
+            message=f"{method_name} 指标汇总完成。",
+            data={
+                "method": method_name,
+                "recall": method_reports[method_name][
+                    "overall_metrics"
+                ][f"recall@{top_k}"],
+                "mrr": method_reports[method_name][
+                    "overall_metrics"
+                ]["mrr"],
+                "ndcg": method_reports[method_name][
+                    "overall_metrics"
+                ][f"ndcg@{top_k}"],
+            },
         )
 
     # 比较 Hybrid 在每道题上的排序表现
@@ -472,6 +568,14 @@ def run_comparison(
     output_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=4),
         encoding="utf-8"
+    )
+
+    _emit(
+        event_callback,
+        "report_export",
+        "completed",
+        message="对比实验报告已保存。",
+        data={"output_path": str(output_path.resolve())},
     )
 
     # 输出整体指标对比

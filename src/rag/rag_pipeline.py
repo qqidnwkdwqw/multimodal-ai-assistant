@@ -1,5 +1,6 @@
 """RAG 主流程：协调检索、证据组织、Prompt 和 LLM 回答。"""
 
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from src.config import DEFAULT_CONFIG
@@ -26,6 +27,27 @@ DEFAULT_RETRIEVAL_METHOD = DEFAULT_CONFIG.retrieval.method
 DEFAULT_TOP_K = DEFAULT_CONFIG.retrieval.top_k
 
 
+def _emit(
+    callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    event_type: str,
+    message: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """调用可选事件回调；未提供回调时不产生任何行为。"""
+
+    if callback is None:
+        return
+
+    callback({
+        "stage": stage,
+        "event_type": event_type,
+        "message": message,
+        "data": data,
+        "stage_instance_id": None,
+    })
+
+
 class RetrieverProtocol(Protocol):
     """RAG 主流程依赖的统一检索器接口。"""
 
@@ -36,6 +58,8 @@ class RetrieverProtocol(Protocol):
         top_k: int,
         candidate_k: int,
         rrf_k: int,
+        document_ids: list[str] | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """根据问题返回统一格式的检索结果。"""
         ...
@@ -78,6 +102,7 @@ class RAGPipeline:
         max_context_chunks: int = DEFAULT_MAX_CHUNKS,
         min_overlap: int = DEFAULT_MIN_OVERLAP,
         document_ids: list[str] | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """执行检索、证据组织和 Prompt 构建。
 
@@ -91,6 +116,9 @@ class RAGPipeline:
             max_context_chunks：最多使用的证据数量。
             min_overlap：文本重叠判断的最小字符数。
             document_ids：限定检索的文档 ID 列表。
+            event_callback：可选事件回调，接收 retrieval /
+                context_building / prompt_building 阶段事件；
+                默认 None 时行为与旧版本完全一致。
 
         返回：
             query：处理后的用户问题。
@@ -128,7 +156,56 @@ class RAGPipeline:
 
             search_kwargs["document_ids"] = document_ids
 
+        # 支持候选级事件的检索器可以同步接收回调。
+        if event_callback is not None and getattr(
+            self.retriever,
+            "supports_event_callback",
+            False,
+        ):
+            search_kwargs["event_callback"] = event_callback
+
+        _emit(
+            event_callback,
+            "retrieval",
+            "started",
+            message="开始检索。",
+            data={
+                "method": method,
+                "top_k": top_k,
+                "document_ids": (
+                    document_ids if document_ids is not None else None
+                ),
+            },
+        )
+
         retrieval_results = self.retriever.search(**search_kwargs)
+
+        _emit(
+            event_callback,
+            "retrieval",
+            "completed",
+            message="检索完成。",
+            data={
+                "method": method,
+                "result_count": len(retrieval_results),
+                "top_score": (
+                    retrieval_results[0].get("score")
+                    if retrieval_results
+                    else None
+                ),
+            },
+        )
+
+        _emit(
+            event_callback,
+            "context_building",
+            "started",
+            message="开始组织上下文证据。",
+            data={
+                "max_chars": max_context_chars,
+                "max_chunks": max_context_chunks,
+            },
+        )
 
         context_result = build_context(
             retrieval_results=retrieval_results,
@@ -137,9 +214,39 @@ class RAGPipeline:
             min_overlap=min_overlap,
         )
 
+        _emit(
+            event_callback,
+            "context_building",
+            "completed",
+            message="上下文构建完成。",
+            data={
+                "evidence_count": len(context_result["evidences"]),
+                "used_chars": context_result["used_chars"],
+                "truncated": context_result["truncated"],
+            },
+        )
+
+        _emit(
+            event_callback,
+            "prompt_building",
+            "started",
+            message="开始构建 Prompt。",
+        )
+
         prompt_result = build_prompt(
             query=clean_query,
             context_result=context_result,
+        )
+
+        _emit(
+            event_callback,
+            "prompt_building",
+            "completed",
+            message="Prompt 构建完成。",
+            data={
+                "has_evidence": prompt_result["has_evidence"],
+                "evidence_ids": prompt_result["evidence_ids"],
+            },
         )
 
         return {
@@ -163,6 +270,7 @@ class RAGPipeline:
         temperature: float | None = None,
         max_tokens: int | None = None,
         document_ids: list[str] | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """执行完整 RAG 问答并验证回答中的证据引用。
 
@@ -178,6 +286,9 @@ class RAGPipeline:
             temperature：模型生成温度。
             max_tokens：最大生成 Token 数。
             document_ids：限定检索的文档 ID 列表。
+            event_callback：可选事件回调，在 prepare() 的基础上
+                追加 llm_generation / citation_validation 阶段事件；
+                默认 None 时行为与旧版本完全一致。
 
         返回：
             包含回答、检索结果、证据来源、
@@ -195,6 +306,7 @@ class RAGPipeline:
             max_context_chunks=max_context_chunks,
             min_overlap=min_overlap,
             document_ids=document_ids,
+            event_callback=event_callback,
         )
 
         retrieval_results = prepared["retrieval_results"]
@@ -221,6 +333,22 @@ class RAGPipeline:
                 else "no_usable_context"
             )
 
+            _emit(
+                event_callback,
+                "llm_generation",
+                "skipped",
+                message="没有可用证据，跳过 LLM 生成。",
+                data={"reason": status},
+            )
+
+            _emit(
+                event_callback,
+                "citation_validation",
+                "skipped",
+                message="未生成回答，跳过引用校验。",
+                data={"reason": status},
+            )
+
             result.update({
                 "answer": NO_EVIDENCE_RESPONSE,
                 "status": status,
@@ -241,6 +369,13 @@ class RAGPipeline:
                 "可以先使用 prepare() 检查检索和 Prompt。"
             )
 
+        _emit(
+            event_callback,
+            "llm_generation",
+            "started",
+            message="开始调用 LLM 生成回答。",
+        )
+
         generation_result = self.llm_client.generate(
             messages=prompt_result["messages"],
             temperature=temperature,
@@ -257,9 +392,40 @@ class RAGPipeline:
 
         answer = answer.strip()
 
+        _emit(
+            event_callback,
+            "llm_generation",
+            "completed",
+            message="LLM 生成完成。",
+            data={
+                "model": generation_result.get("model"),
+                "finish_reason": generation_result.get("finish_reason"),
+                "usage": generation_result.get("usage"),
+            },
+        )
+
+        _emit(
+            event_callback,
+            "citation_validation",
+            "started",
+            message="开始校验回答中的证据引用。",
+        )
+
         citation_result = validate_citations(
             answer=answer,
             evidences=result["evidences"],
+        )
+
+        _emit(
+            event_callback,
+            "citation_validation",
+            "completed",
+            message="引用校验完成。",
+            data={
+                "status": citation_result["status"],
+                "citation_count": citation_result["citation_count"],
+                "invalid_ids": citation_result["invalid_ids"],
+            },
         )
 
         result.update({

@@ -1,6 +1,7 @@
 """多文档检索适配层：汇总文档数据并复用统一检索接口。"""
 
 import copy
+from collections.abc import Callable
 from typing import Any
 
 from src.config import DEFAULT_CONFIG
@@ -16,6 +17,7 @@ class MultiDocumentRetriever:
     """统一管理多份文档的检索范围、数据缓存和检索索引。"""
 
     supports_document_filter = True
+    supports_event_callback = True
 
     def __init__(
         self,
@@ -658,6 +660,7 @@ class MultiDocumentRetriever:
         candidate_k: int = DEFAULT_CONFIG.retrieval.candidate_k,
         rrf_k: int = DEFAULT_CONFIG.retrieval.rrf_k,
         document_ids: list[str] | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """在指定文档范围内执行统一检索。
 
@@ -668,6 +671,8 @@ class MultiDocumentRetriever:
             candidate_k：混合检索候选数量。
             rrf_k：RRF 平滑参数。
             document_ids：指定文档 ID 列表；None 表示全部文档。
+            event_callback：可选事件回调，转发给底层统一检索器；
+                默认 None 时行为与旧版本完全一致。
         """
 
         if not isinstance(query, str) or not query.strip():
@@ -724,4 +729,5 @@ class MultiDocumentRetriever:
             top_k=top_k,
             candidate_k=candidate_k,
             rrf_k=rrf_k,
+            event_callback=event_callback,
         )

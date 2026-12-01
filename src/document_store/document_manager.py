@@ -1,6 +1,7 @@
 
 """统一协调 PDF 导入、文档登记、查询和删除。"""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from src.pipelines.document_ingestion import (
     DEFAULT_OVERLAP,
     DEFAULT_PROCESSED_ROOT,
     DEFAULT_RAW_ROOT,
+    _emit,
     calculate_sha256,
     ingest_pdf,
 )
@@ -155,6 +157,7 @@ class DocumentManager:
         overlap: int = DEFAULT_OVERLAP,
         header_texts: set[str] | None = None,
         _precomputed_sha256: str | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """导入 PDF 并自动执行重复检测和文档登记。
 
@@ -168,6 +171,9 @@ class DocumentManager:
             overlap：文本块重叠长度。
             header_texts：需要删除的页眉集合。
             _precomputed_sha256：内部使用的预计算文件摘要。
+            event_callback：可选事件回调，接收包含 stage、
+                event_type、message、data、stage_instance_id 的字典；
+                默认 None 时行为与旧版本完全一致。
 
         返回：
             新导入成功时返回 completed；
@@ -194,16 +200,43 @@ class DocumentManager:
             sha256 = _precomputed_sha256
 
         # 第二阶段：导入前检查重复。
+        _emit(
+            event_callback,
+            "duplicate_check",
+            "started",
+            message="开始 SHA-256 重复检测。",
+            data={"sha256": sha256},
+        )
+
         existing_document = (
             self.registry.find_document_by_sha256(sha256)
         )
 
         if existing_document is not None:
+            _emit(
+                event_callback,
+                "duplicate_check",
+                "skipped",
+                message="内容相同的文档已经存在，跳过导入。",
+                data={
+                    "sha256": sha256,
+                    "document_id": existing_document["document_id"],
+                },
+            )
+
             return self._build_duplicate_result(
                 source_path=source_path,
                 sha256=sha256,
                 existing_document=existing_document,
             )
+
+        _emit(
+            event_callback,
+            "duplicate_check",
+            "completed",
+            message="未发现重复文档。",
+            data={"sha256": sha256},
+        )
 
         # 第三阶段：调用原有 PDF 导入流水线。
         # 将已计算的 SHA-256 传入，避免重复读取文件。
@@ -219,11 +252,20 @@ class DocumentManager:
             raw_root=self.store.raw_root,
             processed_root=self.store.processed_root,
             sha256=sha256,
+            event_callback=event_callback,
         )
 
         document_id = result["document_id"]
 
         # 第四阶段：读取 Manifest 并进行原子登记。
+        _emit(
+            event_callback,
+            "register",
+            "started",
+            message="开始 SQLite 原子登记。",
+            data={"document_id": document_id},
+        )
+
         try:
             manifest = self.store.read_manifest(document_id)
 
@@ -234,6 +276,14 @@ class DocumentManager:
             )
 
         except Exception:
+            _emit(
+                event_callback,
+                "register",
+                "failed",
+                message="文档登记失败。",
+                data={"document_id": document_id},
+            )
+
             self._cleanup_import_artifacts(result)
             raise
 
@@ -255,6 +305,17 @@ class DocumentManager:
 
             self._cleanup_import_artifacts(result)
 
+            _emit(
+                event_callback,
+                "register",
+                "skipped",
+                message="并发情况下发现相同内容已登记，已清理本次产物。",
+                data={
+                    "document_id": document_id,
+                    "duplicate_of": existing_document["document_id"],
+                },
+            )
+
             return self._build_duplicate_result(
                 source_path=source_path,
                 sha256=sha256,
@@ -262,6 +323,14 @@ class DocumentManager:
             )
 
         # 第六阶段：返回新登记的文档信息。
+        _emit(
+            event_callback,
+            "register",
+            "completed",
+            message="文档登记完成。",
+            data={"document_id": document_id},
+        )
+
         result["document"] = self.registry.get_document(
             document_id
         )
@@ -280,6 +349,7 @@ class DocumentManager:
         recursive: bool = False,
         continue_on_error: bool = True,
         header_texts_by_filename: dict[str, set[str]] | None = None,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """批量导入目录中的 PDF 文件。
 
@@ -294,6 +364,7 @@ class DocumentManager:
             recursive：是否递归扫描子目录。
             continue_on_error：失败后是否继续处理。
             header_texts_by_filename：按文件名配置页眉。
+            event_callback：可选事件回调；默认 None 时行为不变。
 
         返回：
             批量导入统计及逐文件处理结果。
@@ -312,6 +383,7 @@ class DocumentManager:
             recursive=recursive,
             continue_on_error=continue_on_error,
             header_texts_by_filename=header_texts_by_filename,
+            event_callback=event_callback,
         )
 
     def list_documents(

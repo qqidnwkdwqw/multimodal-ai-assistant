@@ -1,12 +1,13 @@
 """批量扫描 PDF 文件，并复用统一文档导入流程。"""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from src.pipelines.document_ingestion import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_OVERLAP,
+    _emit,
 )
 from src.retrieval.embedding import (
     BATCH_SIZE,
@@ -73,8 +74,15 @@ def ingest_pdf_directory(
     recursive: bool = False,
     continue_on_error: bool = True,
     header_texts_by_filename: Mapping[str, set[str]] | None = None,
+    event_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """批量导入目录中的 PDF，并自动跳过重复文件。"""
+    """批量导入目录中的 PDF，并自动跳过重复文件。
+
+    event_callback：可选事件回调；批量层面会发出 scan 阶段事件，
+    以及每个文件的 file_import 事件（携带 stage_instance_id=文件名）；
+    单文件内部的阶段事件会统一附带对应文件的 stage_instance_id。
+    默认 None 时行为与旧版本完全一致。
+    """
 
     if not callable(
         getattr(document_manager, "import_pdf", None)
@@ -152,6 +160,17 @@ def ingest_pdf_directory(
         recursive=recursive,
     )
 
+    _emit(
+        event_callback,
+        "scan",
+        "completed",
+        message="目录扫描完成。",
+        data={
+            "file_count": len(pdf_paths),
+            "recursive": recursive,
+        },
+    )
+
     if not pdf_paths:
         return {
             "status": "completed",
@@ -186,7 +205,35 @@ def ingest_pdf_directory(
 
     for index, pdf_path in enumerate(pdf_paths):
 
+        # 单文件内部阶段事件统一附带当前文件的实例标识。
+        def _make_file_callback(filename: str):
+            """为单个文件包装事件回调，补充 stage_instance_id。"""
+
+            if event_callback is None:
+                return None
+
+            def wrapped(event: dict[str, Any]) -> None:
+                event_callback({
+                    **event,
+                    "stage_instance_id": (
+                        event.get("stage_instance_id") or filename
+                    ),
+                })
+
+            return wrapped
+
+        file_callback = _make_file_callback(pdf_path.name)
+
         try:
+            _emit(
+                event_callback,
+                "file_import",
+                "started",
+                message="开始处理文件。",
+                data={"filename": pdf_path.name},
+                stage_instance_id=pdf_path.name,
+            )
+
             inspection = None
 
             # 第三阶段：导入前检查重复。
@@ -221,6 +268,18 @@ def ingest_pdf_directory(
                         )
 
                     document_id = existing_document["document_id"]
+
+                    _emit(
+                        event_callback,
+                        "file_import",
+                        "skipped",
+                        message="内容重复，跳过导入。",
+                        data={
+                            "filename": pdf_path.name,
+                            "document_id": document_id,
+                        },
+                        stage_instance_id=pdf_path.name,
+                    )
 
                     items.append({
                         "source_path": str(pdf_path),
@@ -267,6 +326,7 @@ def ingest_pdf_directory(
                 "chunk_size": chunk_size,
                 "overlap": overlap,
                 "header_texts": header_texts,
+                "event_callback": file_callback,
             }
 
             # 复用前面已经计算的摘要。
@@ -288,6 +348,18 @@ def ingest_pdf_directory(
 
             if import_status == "skipped":
 
+                _emit(
+                    event_callback,
+                    "file_import",
+                    "skipped",
+                    message="内容重复，跳过导入。",
+                    data={
+                        "filename": pdf_path.name,
+                        "document_id": import_result.get("document_id"),
+                    },
+                    stage_instance_id=pdf_path.name,
+                )
+
                 items.append({
                     "source_path": str(pdf_path),
                     "status": "skipped",
@@ -298,6 +370,19 @@ def ingest_pdf_directory(
                 })
 
             elif import_status == "completed":
+
+                _emit(
+                    event_callback,
+                    "file_import",
+                    "completed",
+                    message="文件导入完成。",
+                    data={
+                        "filename": pdf_path.name,
+                        "document_id": import_result.get("document_id"),
+                        "chunk_count": import_result.get("chunk_count"),
+                    },
+                    stage_instance_id=pdf_path.name,
+                )
 
                 items.append({
                     "source_path": str(pdf_path),
@@ -312,6 +397,19 @@ def ingest_pdf_directory(
                 )
 
         except Exception as error:
+
+            _emit(
+                event_callback,
+                "file_import",
+                "failed",
+                message="文件导入失败。",
+                data={
+                    "filename": pdf_path.name,
+                    "error_type": type(error).__name__,
+                    "error_message": str(error),
+                },
+                stage_instance_id=pdf_path.name,
+            )
 
             items.append({
                 "source_path": str(pdf_path),
